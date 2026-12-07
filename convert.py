@@ -16,6 +16,7 @@ import uuid
 import traceback
 import platform
 import stat
+import threading
 
 from pypdf import PdfReader, PdfWriter
 from pypdf.generic import DictionaryObject, ArrayObject, IndirectObject
@@ -32,9 +33,14 @@ QUEUE_NAME = None
 RUN_LOGS = None
 DEBUG_LOG = None
 DEBUG_OVERRIDE = None
+_PROGRESS_LOCK=threading.RLock()
 
 
 def progress(**values):
+    with _PROGRESS_LOCK:_progress_unlocked(**values)
+
+
+def _progress_unlocked(**values):
     PROGRESS.update(values)
     if PROGRESS_FILE:
         pending = PROGRESS_FILE.with_name(PROGRESS_FILE.name+'.'+uuid.uuid4().hex+'.tmp')

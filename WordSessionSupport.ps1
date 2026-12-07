@@ -1,6 +1,6 @@
 ﻿# Shared Word safety checks; never save the opened document.
 if (-not ('WordPdfProcessIdentity' -as [type])) {
- Add-Type -TypeDefinition @'
+ $definition=@'
 using System;
 using System.Runtime.InteropServices;
 public static class WordPdfProcessIdentity {
@@ -8,6 +8,8 @@ public static class WordPdfProcessIdentity {
  public static int ForWindow(int window) { uint process; GetWindowThreadProcessId(new IntPtr(window),out process); return (int)process; }
 }
 '@
+ . (Join-Path $PSScriptRoot 'CompiledHelpers.ps1')
+ Add-WordCachedType 'WordPdfProcessIdentity' $definition
 }
 function Get-StoryRevisionCount($document) {
  $count=0
@@ -63,13 +65,18 @@ function Prepare-HiddenText($document,$remove,$audit) {
     $iterations++
     if($iterations -gt $limit) { throw 'Hidden-text preparation exceeded its progress limit. PDF withheld; original retained.' }
     if($remove) {
+     $resume=$search.Start
      $length=$story.End-$story.Start
      [void]$search.Delete()
      if(($story.End-$story.Start) -ge $length) { throw 'Word cannot remove a hidden structural character without changing the document. PDF withheld; original retained.' }
      $audit.hiddenRangesRemoved++
     } else { $search.Font.Hidden=0 }
-    $search=$story.Duplicate;$find=$search.Find;$find.ClearFormatting();$find.Text='';$find.Font.Hidden=-1;$find.Format=$true;$find.Wrap=0
+    $search=$story.Duplicate;$search.SetRange([Math]::Max($story.Start,$resume),$story.End)
+    $find=$search.Find;$find.ClearFormatting();$find.Text='';$find.Font.Hidden=-1;$find.Format=$true;$find.Wrap=0
    }
+   # A full final search must prove that resuming did not leave a hidden range.
+   $verify=$story.Duplicate;$check=$verify.Find;$check.ClearFormatting();$check.Text='';$check.Font.Hidden=-1;$check.Format=$true;$check.Wrap=0
+   if($check.Execute()){throw 'Hidden-text verification found an unremoved range. PDF withheld; original retained.'}
    $story=$story.NextStoryRange
   }
  }

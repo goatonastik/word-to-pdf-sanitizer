@@ -1,4 +1,4 @@
-﻿param([switch]$Check)
+﻿param([switch]$Check,[string]$CheckPreferencesFile,[string]$UpdateStartupMarker)
 Add-Type -AssemblyName PresentationFramework
 Add-Type -AssemblyName System.Windows.Forms
 $ErrorActionPreference = 'Stop'
@@ -6,9 +6,22 @@ $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'ProcessLauncher.ps1')
 $versionPath = Join-Path $PSScriptRoot 'VERSION.txt'
 $appVersion = if (Test-Path -LiteralPath $versionPath) { (Get-Content -LiteralPath $versionPath -Raw).Trim() } else { 'unknown' }
+function Enter-AppMutex($mutex) {
+ try { return $mutex.WaitOne(0) } catch [Threading.AbandonedMutexException] { return $true }
+}
 if (!$Check) {
- $script:appMutex = New-Object Threading.Mutex($false, 'Local\WordPdfConverterUI')
- if (!$script:appMutex.WaitOne(0)) { [Windows.MessageBox]::Show('Word to PDF Sanitizer is already open.') | Out-Null; exit }
+ $updateGate=$null
+ if (!$UpdateStartupMarker) {
+  $updateGate=New-Object Threading.Mutex($false,'Local\WordPdfUpdate')
+  if (!(Enter-AppMutex $updateGate)) { $updateGate.Dispose(); exit }
+ }
+ try {
+  $script:appMutex = New-Object Threading.Mutex($false, 'Local\WordPdfConverterUI')
+  if (!(Enter-AppMutex $script:appMutex)) {
+   if (!$UpdateStartupMarker) { [Windows.MessageBox]::Show('Word to PDF Sanitizer is already open.') | Out-Null }
+   exit
+  }
+ } finally { if ($updateGate) { $updateGate.ReleaseMutex(); $updateGate.Dispose() } }
 }
 [xml]$layout = @'
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" Title="Word to PDF Sanitizer" Width="1120" Height="900" MinWidth="980" MinHeight="760" WindowStartupLocation="CenterScreen" Background="#F4F6FA">
@@ -39,7 +52,21 @@ if (!$Check) {
     <TextBlock Text="0 = unlimited; positive number = maximum pending PDFs" TextWrapping="Wrap" Foreground="#455468" Margin="0,0,0,8"/>
     <DockPanel Margin="0,4"><TextBlock Text="Verification workers:" VerticalAlignment="Center"/><TextBox Name="VerifierWorkers" Text="0" Width="65" Margin="10,0,0,0" HorizontalAlignment="Left"/></DockPanel>
     <TextBlock Text="0 = automatic; 1–16 = fixed parallel PDF workers" TextWrapping="Wrap" Foreground="#455468" Margin="0,0,0,8"/>
+    <Expander Header="Advanced performance options" Margin="0,4,0,10"><StackPanel Margin="12,6,0,6">
+     <CheckBox Name="WordPriority" Content="Give the conversion Word process higher CPU priority" Margin="0,4"/>
+     <CheckBox Name="DisableWordEco" Content="Disable power throttling for the conversion Word process" Margin="0,4"/>
+     <CheckBox Name="LowerVerifierPriority" Content="Give Word priority over PDF verification workers" Margin="0,4"/>
+     <CheckBox Name="PreferPerformanceCores" Margin="0,4" ToolTip="Detects CPU efficiency classes and selects performance CPU sets for the owned Word process. Does nothing on CPUs without distinct classes."><TextBlock Text="Prefer performance cores for Word (experimental)" TextWrapping="Wrap"/></CheckBox>
+     <CheckBox Name="LargeFirst" Margin="0,4" ToolTip="Uses source file size as a scheduling estimate. PDF-name collision winners still follow the original discovery order."><TextBlock Text="Process larger Word files first (experimental)" TextWrapping="Wrap"/></CheckBox>
+     <CheckBox Name="VerboseLayoutLogging" Margin="0,4" ToolTip="Adds layout statistics to debug logs. Can slow down pagination; required verification always runs regardless."><TextBlock Text="Verbose Word layout diagnostics" TextWrapping="Wrap"/></CheckBox>
+     <DockPanel Margin="0,4"><TextBlock Text="Preparation threads (0–4):" VerticalAlignment="Center"/><TextBox Name="PrefetchDocuments" Text="2" Width="65" Margin="10,0,0,0"/></DockPanel>
+     <DockPanel Margin="0,4"><TextBlock Text="Recycle Word above private MB:" VerticalAlignment="Center"/><TextBox Name="WordRecyclePrivateMB" Text="0" Width="65" Margin="10,0,0,0"/></DockPanel>
+     <DockPanel Margin="0,4"><TextBlock Text="Recycle Word above handles:" VerticalAlignment="Center"/><TextBox Name="WordRecycleHandleCount" Text="0" Width="65" Margin="10,0,0,0"/></DockPanel>
+     <DockPanel Margin="0,4"><TextBlock Text="Recycle PDF worker above private MB:" VerticalAlignment="Center"/><TextBox Name="VerifierRecyclePrivateMB" Text="0" Width="65" Margin="10,0,0,0"/></DockPanel>
+     <TextBlock Text="0 disables recycling. Recycling happens between documents and can add startup time. Memory and handle usage are recorded for troubleshooting." TextWrapping="Wrap" Foreground="#455468"/>
+    </StackPanel></Expander>
     <CheckBox Name="ShowReviewPopup" IsChecked="True" Margin="0,4"><TextBlock Text="Show pop up dialogue box if files flagged for review" TextWrapping="Wrap"/></CheckBox>
+    <CheckBox Name="IgnoreDraftRevisionReview" IsChecked="False" Margin="0,4" ToolTip="Case-insensitive filename match for draft. Suppresses only the tracked-changes review warning; visible tracked changes remain preserved. Comments and failures still require review."><TextBlock Text="Ignore tracked-change review flag when filename contains 'draft'" TextWrapping="Wrap"/></CheckBox>
     <CheckBox Name="WarnExistingWord" IsChecked="True" Margin="0,4"><TextBlock Text="Warn before converting when Microsoft Word is already open" TextWrapping="Wrap"/></CheckBox>
     <CheckBox Name="DebugLogging" IsChecked="True" Margin="0,4" ToolTip="Records operation stages, paths, lengths, worker activity and exceptions. Does not deliberately log document text or property values."><TextBlock Text="Enable debug logging (for troubleshooting)" TextWrapping="Wrap"/></CheckBox>
     <CheckBox Name="Sound" Content="Completion ding" IsChecked="True" Margin="0,4"/>
@@ -49,11 +76,11 @@ if (!$Check) {
   </Grid>
  </ScrollViewer>
  <StackPanel Grid.Row="3" Name="RunPanel">
-  <WrapPanel Margin="0,0,0,10"><Button Name="Preview" Content="Preview files" Padding="16,8" Margin="0,0,10,0"/><Button Name="Start" Content="Convert and archive" Padding="16,8" Background="#215AC8" Foreground="White"/></WrapPanel>
+  <WrapPanel Margin="0,0,0,10"><Button Name="Preview" Content="Preview files" Padding="16,8" Margin="0,0,10,0"/><Button Name="Start" Content="Convert and archive" Padding="16,8" Background="#215AC8" Foreground="White"/><Button Name="UpdateApp" Content="Update" Padding="16,8" Margin="10,0,0,0" ToolTip="Install the latest release and reopen the app."/></WrapPanel>
   <ProgressBar Name="Progress" Height="16" Minimum="0" Maximum="100" Margin="0,0,0,6"/>
   <TextBlock Name="Status" Text="Ready" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" ClipToBounds="True" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}" Margin="0,0,0,4"/>
   <TextBlock Name="Counts" Text="Preview or start to count documents." TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" ClipToBounds="True" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}" Margin="0,0,0,8"/>
-  <WrapPanel Margin="0,0,0,6"><Button Name="CopyLog" Content="Copy displayed log to clipboard" Padding="10,6" Margin="0,0,8,4"/><Button Name="RestoreOriginals" Content="Replace converted documents with originals" Padding="10,6" Margin="0,0,8,4"/><Button Name="DeleteLogs" Content="Delete logs..." Padding="10,6" Margin="0,0,0,4"/></WrapPanel>
+  <WrapPanel Margin="0,0,0,6"><Button Name="CopyLog" Content="Copy displayed log to clipboard" Padding="10,6" Margin="0,0,8,4"/><Button Name="RestoreOriginals" Content="Replace converted documents with originals" Padding="10,6" Margin="0,0,8,4"/><Button Name="DeleteLogs" Content="Delete logs..." Padding="10,6" Margin="0,0,8,4"/><Button Name="DeleteOriginals" Content="Delete archived originals..." Padding="10,6" Margin="0,0,0,4"/></WrapPanel>
   <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,0,0,10"><TextBlock Text="Reports:" VerticalAlignment="Center" Margin="0,0,8,0"/><ComboBox Name="Reports" Width="360" Height="30" VerticalContentAlignment="Center" Margin="0,0,8,0" ToolTip="Generated Excel reports; newest is selected."/><Button Name="OpenReport" Content="Open report" Padding="12,5" Margin="0,0,8,0" IsEnabled="False"/><Button Name="OpenDetailedReport" Content="Open detailed report" Padding="12,5" IsEnabled="False"/></StackPanel>
  </StackPanel>
  <TextBox Grid.Row="4" Name="Log" IsReadOnly="True" AcceptsReturn="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" Background="White" Padding="10"/>
@@ -64,7 +91,9 @@ $window = [Windows.Markup.XamlReader]::Load((New-Object System.Xml.XmlNodeReader
 $window.Title = 'Word to PDF Sanitizer v' + $appVersion
 $controls = @{}
 foreach ($name in 'Root','Archive','BrowseRoot','BrowseArchive','Destination','HideText','HideProperties','PreserveVisibleRevisions','RemoveAllComments','StripMetadata','Preview','Start','Status','Log','Progress','Counts','Sound','OpenLogs','RemoveLinks','ExcludeTags','QueueLimit','VerifierWorkers','PrivacyReport','ShowReviewPopup','OpenReview','DebugLogging') { $controls[$name] = $window.FindName($name) }
-foreach($name in 'CopyLog','RestoreOriginals','DeleteLogs','Reports','OpenReport','OpenDetailedReport','WarnExistingWord') { $controls[$name]=$window.FindName($name) }
+foreach($name in 'UpdateApp','CopyLog','RestoreOriginals','DeleteLogs','DeleteOriginals','Reports','OpenReport','OpenDetailedReport','WarnExistingWord','IgnoreDraftRevisionReview') { $controls[$name]=$window.FindName($name) }
+$performanceControls=@('WordPriority','DisableWordEco','LowerVerifierPriority','PreferPerformanceCores','LargeFirst','VerboseLayoutLogging','PrefetchDocuments','WordRecyclePrivateMB','WordRecycleHandleCount','VerifierRecyclePrivateMB')
+foreach($name in $performanceControls){$controls[$name]=$window.FindName($name)}
 $settingsPath = Join-Path $PSScriptRoot 'preferences.json'
 $script:running = $null
 function Save-Preferences {
@@ -74,6 +103,20 @@ function Save-Preferences {
  if (![int]::TryParse($controls.VerifierWorkers.Text,[ref]$validWorkers) -or $validWorkers -lt 0 -or $validWorkers -gt 16) { $controls.VerifierWorkers.Text='0' }
  $values = @{root=$controls.Root.Text; archive=$controls.Archive.Text; hideText=[bool]$controls.HideText.IsChecked; preserveVisibleRevisions=[bool]$controls.PreserveVisibleRevisions.IsChecked; removeAllComments=[bool]$controls.RemoveAllComments.IsChecked; stripMetadata=[bool]$controls.StripMetadata.IsChecked; excludeProperties=[bool]$controls.HideProperties.IsChecked; removeLinks=[bool]$controls.RemoveLinks.IsChecked; excludeTags=[bool]$controls.ExcludeTags.IsChecked; queueLimit=[int]$controls.QueueLimit.Text; verifierWorkers=[int]$controls.VerifierWorkers.Text; showReviewPopup=[bool]$controls.ShowReviewPopup.IsChecked; debugLogging=[bool]$controls.DebugLogging.IsChecked; schema=3; sound=[bool]$controls.Sound.IsChecked}
  $values.warnExistingWord=[bool]$controls.WarnExistingWord.IsChecked
+ $values.ignoreDraftRevisionReview=[bool]$controls.IgnoreDraftRevisionReview.IsChecked
+ $values.wordStartupMode='normal'
+ $values.wordPriority=if($controls.WordPriority.IsChecked){'aboveNormal'}else{'normal'}
+ $values.verifierPriority=if($controls.LowerVerifierPriority.IsChecked){'belowNormal'}else{'normal'}
+ foreach($name in 'DisableWordEco','PreferPerformanceCores','LargeFirst','VerboseLayoutLogging'){
+  $key=$name.Substring(0,1).ToLowerInvariant()+$name.Substring(1);$values[$key]=[bool]$controls[$name].IsChecked
+ }
+ foreach($name in 'PrefetchDocuments','WordRecyclePrivateMB','WordRecycleHandleCount','VerifierRecyclePrivateMB'){
+  [int]$value=0
+  if(![int]::TryParse($controls[$name].Text,[ref]$value) -or $value -lt 0 -or ($name -eq 'PrefetchDocuments' -and $value -gt 4)){
+   $value=if($name -eq 'PrefetchDocuments'){2}else{0};$controls[$name].Text=[string]$value
+  }
+  $key=$name.Substring(0,1).ToLowerInvariant()+$name.Substring(1);$values[$key]=$value
+ }
  $values | ConvertTo-Json | Set-Content -LiteralPath $settingsPath -Encoding UTF8
 }
 function Update-Destination {
@@ -102,7 +145,11 @@ if (Test-Path -LiteralPath $settingsPath) {
    if ($null -ne $saved.queueLimit) { $controls.QueueLimit.Text=[string]$saved.queueLimit }
    if ($null -ne $saved.verifierWorkers) { $controls.VerifierWorkers.Text=[string]$saved.verifierWorkers }
   }
-  foreach ($name in 'Sound','ShowReviewPopup','DebugLogging','WarnExistingWord') { if ($null -ne $saved.$name) { $controls[$name].IsChecked = [bool]$saved.$name } }
+  foreach ($name in 'Sound','ShowReviewPopup','DebugLogging','WarnExistingWord','IgnoreDraftRevisionReview') { if ($null -ne $saved.$name) { $controls[$name].IsChecked = [bool]$saved.$name } }
+  $controls.WordPriority.IsChecked=($saved.wordPriority -eq 'aboveNormal')
+  $controls.LowerVerifierPriority.IsChecked=($saved.verifierPriority -eq 'belowNormal')
+  foreach($name in 'DisableWordEco','PreferPerformanceCores','LargeFirst','VerboseLayoutLogging'){if($null -ne $saved.$name){$controls[$name].IsChecked=[bool]$saved.$name}}
+  foreach($name in 'PrefetchDocuments','WordRecyclePrivateMB','WordRecycleHandleCount','VerifierRecyclePrivateMB'){if($null -ne $saved.$name){$controls[$name].Text=[string]$saved.$name}}
  } catch {}
 }
 foreach ($name in 'Root','Archive') {
@@ -205,9 +252,10 @@ function New-DetailedReviewDialog {
   <TextBlock Name="Heading" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" Margin="0,0,0,12" FontSize="15" FontWeight="SemiBold"/>
   <DataGrid Grid.Row="1" Name="ReviewGrid" AutoGenerateColumns="False" IsReadOnly="True" CanUserAddRows="False" HeadersVisibility="Column" SelectionMode="Single" Background="White" RowHeight="38">
    <DataGrid.Columns>
-    <DataGridTemplateColumn Header="Original document" Width="2.2*"><DataGridTemplateColumn.CellTemplate><DataTemplate><Button Content="{Binding originalLabel}" Tag="{Binding original}" CommandParameter="open" ToolTip="{Binding original}" HorizontalContentAlignment="Left" Background="Transparent" BorderThickness="0" Padding="6"/></DataTemplate></DataGridTemplateColumn.CellTemplate></DataGridTemplateColumn>
-    <DataGridTemplateColumn Header="Converted version" Width="2.2*"><DataGridTemplateColumn.CellTemplate><DataTemplate><Button Content="{Binding convertedLabel}" Tag="{Binding pdf}" CommandParameter="open" ToolTip="{Binding pdf}" HorizontalContentAlignment="Left" Background="Transparent" BorderThickness="0" Padding="6"/></DataTemplate></DataGridTemplateColumn.CellTemplate></DataGridTemplateColumn>
+    <DataGridTemplateColumn Header="Original document" Width="2.2*"><DataGridTemplateColumn.CellTemplate><DataTemplate><Button Content="{Binding originalLabel}" Tag="{Binding original}" CommandParameter="open" ToolTip="{Binding originalTooltip}" IsEnabled="{Binding originalAvailable}" HorizontalContentAlignment="Left" Background="Transparent" BorderThickness="0" Padding="6"/></DataTemplate></DataGridTemplateColumn.CellTemplate></DataGridTemplateColumn>
+    <DataGridTemplateColumn Header="Converted version" Width="2.2*"><DataGridTemplateColumn.CellTemplate><DataTemplate><Button Content="{Binding convertedLabel}" Tag="{Binding pdf}" CommandParameter="open" ToolTip="{Binding convertedTooltip}" IsEnabled="{Binding convertedAvailable}" ToolTipService.ShowOnDisabled="True" HorizontalContentAlignment="Left" Background="Transparent" BorderThickness="0" Padding="6"/></DataTemplate></DataGridTemplateColumn.CellTemplate></DataGridTemplateColumn>
     <DataGridTemplateColumn Header="Why?" Width="52"><DataGridTemplateColumn.CellTemplate><DataTemplate><TextBlock Text="?" ToolTip="{Binding reason}" FontSize="20" FontWeight="Bold" Foreground="#215AC8" HorizontalAlignment="Center" VerticalAlignment="Center"/></DataTemplate></DataGridTemplateColumn.CellTemplate></DataGridTemplateColumn>
+    <DataGridTextColumn Header="Queue result" Binding="{Binding outcome}" Width="180"/>
     <DataGridTemplateColumn Header="Accept" Width="105"><DataGridTemplateColumn.CellTemplate><DataTemplate><Button Content="✓ Accept" Foreground="#147A35" Tag="{Binding id}" CommandParameter="accept" IsEnabled="{Binding canDecide}" Padding="7,4" Margin="4"/></DataTemplate></DataGridTemplateColumn.CellTemplate></DataGridTemplateColumn>
     <DataGridTemplateColumn Header="Revert" Width="105"><DataGridTemplateColumn.CellTemplate><DataTemplate><Button Content="✕ Revert" Foreground="#B42318" Tag="{Binding id}" CommandParameter="revert" IsEnabled="{Binding canDecide}" Padding="7,4" Margin="4"/></DataTemplate></DataGridTemplateColumn.CellTemplate></DataGridTemplateColumn>
     <DataGridTemplateColumn Header="Undo" Width="86"><DataGridTemplateColumn.CellTemplate><DataTemplate><Button Content="Undo" Tag="{Binding id}" CommandParameter="undo" IsEnabled="{Binding canUndo}" Padding="7,4" Margin="4"/></DataTemplate></DataGridTemplateColumn.CellTemplate></DataGridTemplateColumn>
@@ -242,6 +290,23 @@ function Confirm-ExistingWord($owner=$window) {
  return [bool]$notice.Tag
 }
 $controls.WarnExistingWord.Add_Click({try {Save-Preferences} catch {[Windows.MessageBox]::Show($_.Exception.Message,'Save preferences')|Out-Null}})
+function ConvertFrom-ReviewRows([string]$json) {
+ # Windows PowerShell 5.1 emits a JSON array as one pipeline object. Assign it
+ # first, then enumerate explicitly so WPF always receives individual rows.
+ $decoded=ConvertFrom-Json -InputObject $json
+ foreach($entry in $decoded) {
+  if($entry -is [array] -or $entry.id -isnot [string] -or $entry.originalLabel -isnot [string] -or $entry.convertedLabel -isnot [string] -or $entry.decisionDisplay -isnot [string]) {
+   throw 'The detailed review response contains an invalid document row. No review action was taken.'
+  }
+  $entry
+ }
+}
+function New-ReviewOpenInfo([string]$path) {
+ if(![IO.Path]::IsPathRooted($path) -or [IO.Path]::GetExtension($path).ToLowerInvariant() -notin '.doc','.docx','.docm','.pdf'){throw 'Select a Word or PDF document path.'}
+ $info=New-Object Diagnostics.ProcessStartInfo
+ $info.FileName=$path;$info.UseShellExecute=$true
+ return $info
+}
 function Show-DetailedReview($reportPath) {
  if($script:running -and !$script:running.HasExited) { [Windows.MessageBox]::Show('Wait for the current conversion or maintenance operation to finish.','Detailed review') | Out-Null;return }
  if(!$reportPath -or !(Test-Path -LiteralPath $reportPath -PathType Leaf)) { [Windows.MessageBox]::Show('Select an available Excel report first.','Detailed review') | Out-Null;return }
@@ -251,7 +316,7 @@ function Show-DetailedReview($reportPath) {
   $target=[IO.File]::Open($snapshot,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write,[IO.FileShare]::None)
   try {$lock.Position=0;$lock.CopyTo($target);$target.Flush()} finally {$target.Dispose()}
   $json=Invoke-ReviewManager @('list','--report',$snapshot,'--identity-report',$reportPath)
-  $entries=@($json | ConvertFrom-Json)
+  $entries=@(ConvertFrom-ReviewRows $json)
   if($entries.Count -eq 0) { [Windows.MessageBox]::Show('The selected report contains no documents flagged for review. Choose its review, conversion, or privacy report if another report type is selected.','Detailed review') | Out-Null;return }
   $detail=New-DetailedReviewDialog;$detail.Owner=$window;$grid=$detail.FindName('ReviewGrid');$status=$detail.FindName('DetailStatus')
   $detail.FindName('Heading').Text=[IO.Path]::GetFileName($reportPath);$grid.ItemsSource=$entries
@@ -260,14 +325,14 @@ function Show-DetailedReview($reportPath) {
    while($button -and !($button -is [Windows.Controls.Button])){$button=[Windows.Media.VisualTreeHelper]::GetParent($button)}
    if(!$button -or !$button.CommandParameter){return}
    $action=[string]$button.CommandParameter
-   if($action -eq 'open') { try { if(Test-Path -LiteralPath ([string]$button.Tag)){Start-Process -FilePath ([string]$button.Tag)}else{throw 'The selected file is not currently available.'} } catch {[Windows.MessageBox]::Show($_.Exception.Message,'Open document')|Out-Null};return }
+   if($action -eq 'open') { try { [void][Diagnostics.Process]::Start((New-ReviewOpenInfo ([string]$button.Tag))) } catch {[Windows.MessageBox]::Show(('Could not open the selected document:'+"`n"+[string]$button.Tag+"`n`n"+$_.Exception.Message),'Open document')|Out-Null};return }
    $row=@($entries|Where-Object {$_.id -eq [string]$button.Tag})[0];if(!$row){return}
    if($action -eq 'undo' -and $row.decision -eq 'Reverted' -and !(Confirm-ExistingWord $detail)){return}
    try {
     $detail.Cursor=[Windows.Input.Cursors]::Wait;$status.Text= if($action -eq 'undo' -and $row.decision -eq 'Reverted'){'Converting this document again and verifying it...'}else{'Applying '+$action+'...'}
     [Windows.Threading.Dispatcher]::CurrentDispatcher.Invoke([Action]{},[Windows.Threading.DispatcherPriority]::Render)
-    $answer=Invoke-ReviewManager @('action','--report',$reportPath,'--id',$row.id,'--action',$action,'--document',$row.document,'--pdf',$row.pdf,'--root',$controls.Root.Text.Trim().Trim('"'),'--originals',$controls.Archive.Text.Trim().Trim('"'),'--settings',$settingsPath) | ConvertFrom-Json
-    foreach($name in 'decision','decisionTime','decisionResult','decisionDisplay','canDecide','canUndo'){$row.$name=$answer.$name}
+    $answer=Invoke-ReviewManager @('action','--report',$reportPath,'--id',$row.id,'--action',$action,'--document',$row.document,'--pdf',$row.pdf,'--root',$controls.Root.Text.Trim().Trim('"'),'--originals',$controls.Archive.Text.Trim().Trim('"'),'--settings',$settingsPath,'--original',$row.original,'--outcome',$row.outcome) | ConvertFrom-Json
+    foreach($name in 'decision','decisionTime','decisionResult','decisionDisplay','canDecide','canUndo','original','originalLabel','originalAvailable','originalTooltip','convertedLabel','convertedAvailable','convertedTooltip'){$row.$name=$answer.$name}
     $grid.ItemsSource=$null;$grid.ItemsSource=$entries;$status.Text=$answer.decisionResult
    } catch {[Windows.MessageBox]::Show($_.Exception.Message,'Detailed review action')|Out-Null;$status.Text='Action did not complete. Review the error and file state before retrying.'}
    finally {$detail.Cursor=[Windows.Input.Cursors]::Arrow}
@@ -352,7 +417,8 @@ function Run-Conversion($preview) {
   $script:running = New-Object WordPdfChild($python,($argsList -join ' '),$PSScriptRoot,$script:outLog,$script:errLog)
   $script:maintenanceMode=$false
   $script:lastPrivacyReport=$null
-  $controls.RestoreOriginals.IsEnabled=$false; $controls.DeleteLogs.IsEnabled=$false
+  $controls.RestoreOriginals.IsEnabled=$false; $controls.DeleteLogs.IsEnabled=$false;$controls.DeleteOriginals.IsEnabled=$false;$controls.IgnoreDraftRevisionReview.IsEnabled=$false
+  foreach($name in $performanceControls){$controls[$name].IsEnabled=$false}
   foreach ($name in 'Start','Preview','Root','Archive','BrowseRoot','BrowseArchive','HideText','HideProperties','PreserveVisibleRevisions','RemoveAllComments','StripMetadata','RemoveLinks','ExcludeTags','QueueLimit','VerifierWorkers','PrivacyReport','DebugLogging') { $controls[$name].IsEnabled = $false }
   $controls.Progress.Value = 0; $controls.Progress.IsIndeterminate = $true
   $controls.Log.Clear()
@@ -372,7 +438,7 @@ $controls.CopyLog.Add_Click({
  catch { [Windows.MessageBox]::Show($_.Exception.Message,'Copy log') | Out-Null }
 })
 function Set-MaintenanceBusy($busy) {
- foreach($name in 'Start','Preview','RestoreOriginals','DeleteLogs','Root','Archive','BrowseRoot','BrowseArchive') { $controls[$name].IsEnabled=!$busy }
+ foreach($name in 'Start','Preview','RestoreOriginals','DeleteLogs','DeleteOriginals','Root','Archive','BrowseRoot','BrowseArchive') { $controls[$name].IsEnabled=!$busy }
  if(!$busy) { $timer.Stop();$controls.Progress.IsIndeterminate=$false;$script:running=$null;$script:maintenanceMode=$false;$script:maintenancePlanning=$false }
 }
 function Run-Maintenance($action) {
@@ -404,6 +470,9 @@ function Complete-MaintenancePlan {
    if($plan.ready -eq 0) { [Windows.MessageBox]::Show('No eligible originals can be restored. Blocked: '+$plan.blocked+'; already restored: '+$plan.alreadyRestored+"`nPlan: "+$context.PlanPath,'Restore originals') | Out-Null;Set-MaintenanceBusy $false;return }
    $message='Restore '+$plan.ready+' Word original(s), remove their matching converted PDFs, and remove the verified archive copies?'+"`n`nBlocked records: "+$plan.blocked+"`nPlan: "+$context.PlanPath
    if($plan.legacy -gt 0) { $message+="`n`n"+$plan.legacy+' older conversion(s) have no PDF checksum. Their recorded matching PDFs will be deleted, including any later PDF edits.' }
+  } elseif($action -eq 'delete-originals') {
+   if($plan.ready -eq 0) { [Windows.MessageBox]::Show('No verified archived originals can be deleted. Retained/blocked: '+$plan.blocked+"`nPlan: "+$context.PlanPath,'Delete archived originals') | Out-Null;Set-MaintenanceBusy $false;return }
+   $message='Permanently delete '+$plan.ready+' archived Word original(s) from:'+"`n"+$plan.archiveRoot+"`n`nThese archived copies will no longer be available for restoration. Converted PDFs, Starting files, #REVIEW copies and logs will be kept.`n`nOnly unchanged originals with a matching verified PDF are eligible. Retained/blocked: "+$plan.blocked+"`nPlan: "+$context.PlanPath
   } else {
    if($plan.count -eq 0) { [Windows.MessageBox]::Show('No eligible logs found.','Delete logs') | Out-Null;Set-MaintenanceBusy $false;return }
    $message='Delete '+$plan.count+' log file(s) from application Logs and the selected originals/review folders?'+"`n`nWord documents, PDFs and restoration records will be kept.`nPlan: "+$context.PlanPath
@@ -420,6 +489,7 @@ function Complete-MaintenancePlan {
 }
 $controls.RestoreOriginals.Add_Click({ Run-Maintenance 'restore' })
 $controls.DeleteLogs.Add_Click({ Run-Maintenance 'delete-logs' })
+$controls.DeleteOriginals.Add_Click({ Run-Maintenance 'delete-originals' })
 $timer.Add_Tick({
  try {
  $exited = $script:running.HasExited
@@ -479,7 +549,8 @@ $timer.Add_Tick({
   foreach ($name in 'Start','Preview','Root','Archive','BrowseRoot','BrowseArchive','HideText','HideProperties','PreserveVisibleRevisions','RemoveAllComments','StripMetadata','RemoveLinks','ExcludeTags','QueueLimit','VerifierWorkers','PrivacyReport','DebugLogging') { $controls[$name].IsEnabled = $true }
   $controls.PrivacyReport.IsEnabled=[bool]($script:lastPrivacyReport -and (Test-Path -LiteralPath $script:lastPrivacyReport))
   $script:running = $null
-  $controls.RestoreOriginals.IsEnabled=$true; $controls.DeleteLogs.IsEnabled=$true
+  $controls.RestoreOriginals.IsEnabled=$true; $controls.DeleteLogs.IsEnabled=$true;$controls.DeleteOriginals.IsEnabled=$true;$controls.IgnoreDraftRevisionReview.IsEnabled=$true
+  foreach($name in $performanceControls){$controls[$name].IsEnabled=$true}
   Refresh-Reports
   if (!$script:isPreview -and $controls.Sound.IsChecked) { [System.Media.SystemSounds]::Asterisk.Play() }
   if (!$script:isPreview -and $controls.ShowReviewPopup.IsChecked -and $script:latestProgress.reviewAdded -gt 0) {
@@ -492,7 +563,16 @@ $timer.Add_Tick({
   try { Add-Content -LiteralPath $script:interfaceLog -Value ((Get-Date -Format o) + ' ' + $_.Exception.ToString()) } catch {}
  }
 })
-$window.Add_Closing({ param($sender,$e) if ($script:running -and !$script:running.HasExited) { $e.Cancel = $true; [Windows.MessageBox]::Show('Please allow the current batch to finish before closing.', 'Conversion running') | Out-Null } else { Save-Preferences } })
+. (Join-Path $PSScriptRoot 'UpdateUI.ps1')
+$window.Add_Closing({
+ param($sender,$e)
+ if ($script:updateHandoff) { return }
+ if ($script:updateChild) { $e.Cancel=$true; return }
+ if ($script:running -and !$script:running.HasExited) {
+  $e.Cancel=$true
+  [Windows.MessageBox]::Show('Please allow the current batch to finish before closing.', 'Conversion running') | Out-Null
+ } else { Save-Preferences }
+})
 Update-Destination
 Refresh-Reports
 $window.Dispatcher.Add_UnhandledException({ param($sender,$e)
@@ -503,6 +583,8 @@ $window.Dispatcher.Add_UnhandledException({ param($sender,$e)
 if ($Check) {
  if($window.Title -ne ('Word to PDF Sanitizer v'+$appVersion)) { throw 'Window title does not contain the current version.' }
  if(!$controls.Reports -or !$controls.OpenReport -or !$controls.OpenDetailedReport) { throw 'Report picker controls are missing.' }
+ if(!$controls.UpdateApp) { throw 'Update button is missing.' }
+ if(!$controls.DeleteOriginals -or !$controls.DeleteLogs -or !$controls.IgnoreDraftRevisionReview){throw 'Separate cleanup or draft review controls are missing.'}
  foreach($node in $layout.SelectNodes('//*[local-name()="TextBlock"]')) { if($node.Text -eq 'Word to PDF Sanitizer') { throw 'Redundant in-window program name remains.' } }
  [void](New-ReviewDialog)
  $wordNotice=New-ExistingWordDialog 2
@@ -533,13 +615,40 @@ if ($Check) {
   $script:running.WaitForExit()
   if($script:running.ExitCode -ne 0) { throw (Read-Shared $script:errLog) }
   Set-MaintenanceBusy $false
+  foreach($maintenanceAction in 'delete-logs','delete-originals'){
+   Run-Maintenance $maintenanceAction
+   if(!$script:maintenancePlanning -or !$script:running -or $controls.DeleteOriginals.IsEnabled){throw 'Cleanup planning did not disable destructive controls.'}
+   $script:running.WaitForExit()
+   if($script:running.ExitCode -ne 0){throw (Read-Shared $script:errLog)}
+   $checkedPlan=(Read-Shared $script:maintenanceContext.PlanPath)|ConvertFrom-Json
+   if($checkedPlan.action -ne $maintenanceAction){throw 'Cleanup button selected the wrong action.'}
+   Set-MaintenanceBusy $false
+  }
+  $settingsPath=if($CheckPreferencesFile){$CheckPreferencesFile}else{Join-Path $checkFolder 'preferences.json'}
+  foreach($name in 'WordPriority','LowerVerifierPriority','DisableWordEco','PreferPerformanceCores','LargeFirst','VerboseLayoutLogging'){$controls[$name].IsChecked=$true}
+  $controls.PrefetchDocuments.Text='3';$controls.WordRecyclePrivateMB.Text='512';$controls.WordRecycleHandleCount.Text='4000';$controls.VerifierRecyclePrivateMB.Text='256'
+  $controls.IgnoreDraftRevisionReview.IsChecked=$true
+  Save-Preferences
+  $serialized=[IO.File]::ReadAllText($settingsPath)
+  foreach($key in 'disableWordEco','preferPerformanceCores','largeFirst','verboseLayoutLogging','prefetchDocuments','wordRecyclePrivateMB','wordRecycleHandleCount','verifierRecyclePrivateMB','ignoreDraftRevisionReview'){
+   if(![regex]::IsMatch($serialized,('"'+$key+'"\s*:'))){throw ('Preference key does not match Python: '+$key)}
+  }
  } finally {
   if([IO.Directory]::Exists($checkFolder)) { [IO.Directory]::Delete($checkFolder,$true) }
  }
  'PASS: versioned title, report picker, review dialog, quoted/invalid paths, bounded log names and asynchronous maintenance planning.'
  exit
 }
-[void]$window.ShowDialog()
+if ($UpdateStartupMarker) {
+ $window.Add_ContentRendered({
+  if (![IO.File]::Exists($UpdateStartupMarker)) {
+   [IO.File]::WriteAllText($UpdateStartupMarker+'.tmp',$appVersion)
+   [IO.File]::Move($UpdateStartupMarker+'.tmp',$UpdateStartupMarker)
+  }
+ })
+}
+try { [void]$window.ShowDialog() }
+finally { $script:appMutex.ReleaseMutex(); $script:appMutex.Dispose() }
 
 
 

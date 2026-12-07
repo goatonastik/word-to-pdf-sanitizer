@@ -54,3 +54,7 @@ dependencies. Word integration tests require Word and an interactive Windows des
 
 Source, launchers, instructions and tests only. User preferences, logs, caches,
 conversion reports, restoration records and client documents are excluded.
+
+## Updates
+
+Starting with v1.13.0, click **Update** while the app is idle. It checks GitHub Releases first and then the synced OneDrive Codex Releases folder. It verifies the package checksum, closes the old window, and opens the updated app automatically.

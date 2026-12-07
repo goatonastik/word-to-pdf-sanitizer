@@ -6,6 +6,7 @@ import hashlib
 import io
 import json
 import os
+import re
 from pathlib import Path
 import subprocess
 import sys
@@ -48,20 +49,60 @@ def save_decisions(report,value):
     os.replace(core.native_path(temp),core.native_path(path))
 
 
+def review_display_fields(document,pdf,candidates=(),outcome=''):
+    def available(path):
+        try:return bool(path) and os.path.isfile(core.native_path(path))
+        except OSError:return False
+    choices=[str(p) for p in candidates if p]+[str(document)]
+    original=next((p for p in choices if available(p)),choices[0])
+    original_ok=available(original);pdf_ok=available(pdf)
+    converted_label=Path(pdf).name if pdf_ok else 'Not converted (no PDF)' if str(outcome).startswith('FAILED') else 'PDF not available'
+    return dict(original=original,originalLabel=Path(original).name,originalAvailable=original_ok,
+                originalTooltip=original if original_ok else 'Original file is not available at: '+original,
+                convertedLabel=converted_label,convertedAvailable=pdf_ok,
+                convertedTooltip=str(pdf) if pdf_ok else 'No PDF is available for this entry. '+str(outcome)+'\nExpected path: '+str(pdf))
+
+
+def unreadable_failure_reason(reason):
+    return bool(re.fullmatch(r'[+~^\s]*',str(reason).rsplit(':',1)[-1].strip()))
+
+
+def diagnostic_failure_reasons(identity_report):
+    """Repair old unreadable display summaries from local sidecars, not the workbook."""
+    match=re.match(r'^(.*) - (?:review|conversion|privacy)-report((?: FAILED)?(?: ERRORS)?)\.xlsx$',Path(identity_report).name,re.I)
+    if not match:return {}
+    sidecar=core.HERE/'Logs'/(match[1]+' - diagnostics'+match[2]+'.jsonl');result={}
+    if not os.path.isfile(core.native_path(sidecar)):return result
+    from pipeline import concise_error
+    try:
+        with open(core.native_path(sidecar),encoding='utf-8-sig') as stream:
+            for line in stream:
+                try:value=json.loads(line)
+                except json.JSONDecodeError:continue
+                if not isinstance(value,dict):continue
+                if value.get('event')=='document' and isinstance(value.get('status'),str) and value['status'].startswith(('FAILED','PDF CREATED')) and isinstance(value.get('source'),str) and isinstance(value.get('details'),str):
+                    result[Path(value['source'])]='Document not fully converted/archived: '+concise_error(value.get('details',''))
+    except OSError:pass
+    return result
+
+
 def review_rows(report,identity_report):
-    decisions=load_decisions(identity_report)['entries'];result=[]
-    for row in report_rows(report):
+    decisions=load_decisions(identity_report)['entries'];result=[];rows=list(report_rows(report))
+    recovered=diagnostic_failure_reasons(identity_report) if any((r.get('Outcome') or r.get('Status') or '').startswith(('FAILED','PDF CREATED')) and unreadable_failure_reason(r.get('Reasons for review') or r.get('Review reasons') or '') for r in rows) else {}
+    for row in rows:
+        outcome=row.get('Outcome') or row.get('Status') or ''
         reasons=row.get('Reasons for review') or row.get('Review reasons') or ''
-        if not reasons:continue
+        if not reasons and not outcome.startswith(('FAILED','PDF CREATED')):continue
         document=row.get('Document') or row.get('Source') or ''
         pdf=row.get('PDF') or (str(Path(document).with_suffix('.pdf')) if document else '')
         if not document or not pdf:continue
         identifier=entry_id(document,pdf);state=decisions.get(identifier,{})
-        original=row.get('Review copy') or row.get('Archive') or document
+        if outcome.startswith(('FAILED','PDF CREATED')) and unreadable_failure_reason(reasons):
+            reasons=recovered.get(Path(document),'Conversion did not complete. See the conversion report or diagnostics for the detailed error.')
+        display=review_display_fields(document,pdf,(row.get('Review copy'),row.get('Archive')),outcome)
         decision=state.get('decision','')
         decision_result=state.get('result','')
-        result.append(dict(id=identifier,document=document,pdf=pdf,original=original,
-                           originalLabel=Path(original).name,convertedLabel=Path(pdf).name,
+        result.append(dict(id=identifier,document=document,pdf=pdf,outcome=outcome,**display,
                            reason=reasons,decision=decision,decisionTime=state.get('time',''),
                            decisionResult=decision_result,decisionDisplay=((decision+': ') if decision else '')+decision_result,
                            canDecide=not bool(decision),canUndo=bool(decision)))
@@ -129,7 +170,11 @@ def perform_action(args):
         else:details='Accepted decision cleared; files were already unchanged.'
         state=set_state(args.report,args.id,'',details)
     else:raise ValueError('Unknown review action.')
-    return dict(decision=state['decision'],decisionTime=state['time'],decisionResult=state['result'],
+    candidates=[getattr(args,'original',None)]
+    try:candidates.append(Path(getattr(args,'originals',None))/Path(getattr(args,'root',None)).name/Path(args.document).resolve().relative_to(Path(getattr(args,'root',None)).resolve()))
+    except (TypeError,ValueError):pass
+    display=review_display_fields(args.document,args.pdf,candidates,getattr(args,'outcome',''))
+    return dict(decision=state['decision'],decisionTime=state['time'],decisionResult=state['result'],**display,
                 decisionDisplay=((state['decision']+': ') if state['decision'] else '')+state['result'],
                 canDecide=not bool(state['decision']),canUndo=bool(state['decision']))
 
@@ -195,6 +240,7 @@ def main():
     action=sub.add_parser('action');action.add_argument('--report',type=Path,required=True);action.add_argument('--id',required=True)
     action.add_argument('--action',choices=('accept','revert','undo'),required=True);action.add_argument('--document',type=Path,required=True)
     action.add_argument('--pdf',type=Path,required=True);action.add_argument('--root',type=Path,required=True);action.add_argument('--originals',type=Path,required=True);action.add_argument('--settings',type=Path,required=True)
+    action.add_argument('--original',type=Path);action.add_argument('--outcome',default='')
     apply=sub.add_parser('apply');apply.add_argument('--report',type=Path,required=True)
     args=parser.parse_args()
     if args.command=='list':result=review_rows(args.report,args.identity_report)

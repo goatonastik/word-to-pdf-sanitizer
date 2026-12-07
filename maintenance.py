@@ -199,6 +199,71 @@ def restore(plan,allow_legacy=False):
     return rows
 
 
+def checked_archived_word(path,archive):
+    """Check the exact nonredirected archive scope before any document deletion."""
+    path,archive=Path(path).absolute(),Path(archive).absolute()
+    if archive.resolve()!=archive:raise ValueError('Archive folder is redirected; originals retained.')
+    if path.suffix.lower() not in core.EXTENSIONS or not core.inside(path.resolve(),archive):
+        raise ValueError('Not an archived Word file in the selected starting-folder scope.')
+    current=path
+    while current!=archive:
+        if core.is_link(current):raise ValueError('Archived path is a filesystem link; original retained.')
+        current=current.parent
+        if not core.inside(current,archive):raise ValueError('Archived path escapes the selected archive.')
+    return path
+
+
+def original_delete_issue(entry,root,archive):
+    entry=valid_entry(entry,root,archive)
+    saved=checked_archived_word(entry['archive'],archive);pdf=Path(entry['pdf'])
+    if not re.fullmatch('[0-9a-fA-F]{64}',entry.get('pdf_sha256') or ''):
+        raise ValueError('No verified PDF checksum is recorded; archived original retained.')
+    if not os.path.isfile(core.native_path(pdf)) or core.is_link(pdf):raise ValueError('Verified PDF is missing or linked; archived original retained.')
+    if core.digest(pdf)!=entry['pdf_sha256']:raise ValueError('Converted PDF changed; archived original retained.')
+    if core.digest(saved)!=entry['source_sha256']:raise ValueError('Archived original changed; retained.')
+    return entry
+
+
+def plan_delete_originals(root,originals):
+    root,originals,archive,review=roots(root,originals)
+    if archive.resolve()!=archive.absolute():raise ValueError('Archive folder is redirected; originals retained.')
+    records={Path(entry['archive']).resolve():entry for entry in conversion_records(root,archive)}
+    scan={};files=list(core.documents(archive,scan)) if archive.exists() else []
+    if scan.get('errors'):raise ValueError('Archive scan was incomplete; no originals selected for deletion: '+json.dumps(scan['errors']))
+    entries=[]
+    for saved in files:
+        entry=dict(records.get(saved.resolve(),{}));entry.setdefault('archive',str(saved));entry['blocked']=''
+        try:
+            if not entry.get('source'):raise ValueError('No verified conversion record for this archive file; retained.')
+            entry=original_delete_issue(entry,root,archive);entry['blocked']=''
+        except (OSError,ValueError,KeyError) as error:entry['blocked']=str(error)
+        entries.append(entry)
+    ready=sum(not entry['blocked'] for entry in entries)
+    return dict(action='delete-originals',root=str(root),originals=str(originals),archiveRoot=str(archive),entries=entries,
+                ready=ready,blocked=len(entries)-ready,count=len(entries),excludedLinks=scan.get('excludedLinks',0))
+
+
+def delete_originals(plan):
+    if plan.get('action')!='delete-originals':raise ValueError('Not an archived-original deletion plan.')
+    root,originals,archive,review=roots(plan['root'],plan['originals'])
+    if Path(plan['archiveRoot']).absolute()!=archive.absolute():raise ValueError('Plan archive does not match the selected folders.')
+    records={Path(entry['archive']).resolve():entry for entry in conversion_records(root,archive)}
+    rows=[]
+    for candidate in plan['entries']:
+        try:
+            if candidate.get('blocked'):raise ValueError(candidate['blocked'])
+            entry=valid_entry(candidate,root,archive);saved=checked_archived_word(entry['archive'],archive)
+            recorded=records.get(saved.resolve())
+            if not recorded or any(recorded.get(key)!=entry.get(key) for key in ('source_sha256','pdf_sha256')):
+                raise ValueError('Conversion record no longer matches the confirmed plan; retained.')
+            original_delete_issue(entry,root,archive)
+            saved=checked_archived_word(entry['archive'],archive)
+            remove_matching(saved,entry['source_sha256'])
+            rows.append([str(saved),'DELETED','Archived Word original deleted; verified PDF, Starting files and REVIEW copies kept.'])
+        except Exception as error:rows.append([candidate.get('archive',''),'RETAINED',str(error)])
+    return rows
+
+
 def plan_delete_logs(root,originals):
     root,originals,archive,review=roots(root,originals)
     locations=[core.HERE/'Logs',archive,review,originals/'REVIEW'/root.name]
@@ -228,15 +293,16 @@ def delete_logs(plan):
 
 def main():
     parser=argparse.ArgumentParser()
-    parser.add_argument('action',choices=['plan-restore','restore','plan-delete-logs','delete-logs'])
+    parser.add_argument('action',choices=['plan-restore','restore','plan-delete-logs','delete-logs','plan-delete-originals','delete-originals'])
     parser.add_argument('--root'); parser.add_argument('--originals'); parser.add_argument('--plan',required=True)
     parser.add_argument('--allow-legacy',action='store_true')
     args=parser.parse_args(); path=Path(args.plan)
     if args.action.startswith('plan-'):
-        plan=plan_restore(args.root,args.originals) if args.action=='plan-restore' else plan_delete_logs(args.root,args.originals)
+        planner={'plan-restore':plan_restore,'plan-delete-logs':plan_delete_logs,'plan-delete-originals':plan_delete_originals}[args.action]
+        plan=planner(args.root,args.originals)
         path.write_text(json.dumps(plan),encoding='utf-8'); return
     plan=json.loads(path.read_text())
-    rows=restore(plan,args.allow_legacy) if args.action=='restore' else delete_logs(plan)
+    rows=restore(plan,args.allow_legacy) if args.action=='restore' else delete_originals(plan) if args.action=='delete-originals' else delete_logs(plan)
     report=path.with_suffix('.csvlog')
     with open(report,'w',newline='',encoding='utf-8-sig') as stream:
         writer=csv.writer(stream); writer.writerow(['File','Outcome','Details']); writer.writerows(rows)

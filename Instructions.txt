@@ -1,4 +1,120 @@
-WORD TO PDF SANITIZER - VERSION 1.10.0
+WORD TO PDF SANITIZER - VERSION 1.13.0
+
+VERSION 1.13.0 ONE-CLICK UPDATE
+Click Update when the app is idle. It checks GitHub first, then the synced
+OneDrive Codex Releases folder if GitHub has no usable newer release. It verifies
+the release ZIP and closes and reopens the app automatically. Updates replace
+program files only. Preferences, logs, reports and conversion records stay in place.
+The updater restores the previous program files if installation or startup fails.
+To install this first update-enabled version, close the app and extract the ZIP
+over the program folder. Use the Update button for subsequent releases.
+
+VERSION 1.12.3 LONG REPORT PATHS
+Fixed a queue-start failure when a long Starting folder name made the recovery
+journal path exceed Windows' legacy path limit. Recovery uses a short internal
+queue key; report filenames still retain the folder/queue label and timestamp.
+All scan, conversion, privacy and review journal writers use long-path-safe file
+access. Excel generation and FAILED/ERRORS naming remain unchanged. Existing logs
+and recovery journals are not moved or deleted. Retry the same folders after
+installing this update; this particular scan-report error occurs before conversion
+or original archiving begins.
+
+VERSION 1.12.2 WORD OPENED DURING CONVERSION
+Word can reveal a hidden automation instance when opened during a batch. The app
+now rechecks worker visibility and its document list before opening, after opening
+and activating, before export/publication and after exporting. An externally
+revealed worker is hidden again only when its documents belong to the conversion.
+If another document enters the worker, the queue stops, the current PDF is withheld
+and unprocessed originals are retained. The app releases its forced-cleanup claim
+before shutdown, leaves your document visible, and does not close it or discard
+its unsaved changes. The reason is recorded in diagnostics and the failure report.
+Separate existing Word instances remain supported. Opening Word before starting
+the queue is the most reliable way to avoid a mid-queue routing interruption.
+The normal persistent COM startup and all PDF sanitation/layout checks remain.
+
+VERSION 1.12.1 LEGACY SAVED DATE/TIME PRESERVATION
+Supported Word 97-2003 binary .doc files now preserve saved dynamic field values
+before Word opens the disposable working copy. Only existing field-lock bits are
+changed; saved field text, document text, formatting and the original file remain
+unchanged. Lock bytes and saved results are checked again after writing. DATE/TIME
+fields with a valid saved result no longer fail solely because they were unlocked.
+Missing/ambiguous cached results, damaged or encrypted binary structures and signed
+files needing changes remain withheld. Word's field-lock backstop, PDF sanitation,
+appearance verification and checksum-safe archiving still apply. These protections
+cannot be disabled by the draft review exception. Field counts/types appear in
+the existing queue audit, without storing saved field values in the audit.
+Rerun the same Starting and Originals folders to retry retained failures; existing
+PDF/archive collisions are still skipped and earlier REVIEW copies are retained.
+
+VERSION 1.12.0 DRAFT REVIEW EXCEPTION AND SEPARATE CLEANUP ACTIONS
+Processing and review includes Ignore tracked-change review flag when filename
+contains 'draft'. The match is case-insensitive and checks the filename, not its
+folders. It is off by default and remembered across sessions. When enabled, it
+suppresses only the visible-tracked-changes review reason; revision preservation,
+all sanitation/verification, visible-comment warnings and failures are unchanged.
+The queue privacy report and diagnostics note when this rule suppresses a warning.
+It applies to new queues; historical reports and review copies are not removed.
+
+Delete logs removes generated logs/reports, keeping Word documents, PDFs, REVIEW
+copies and restoration safety records. Delete archived originals is a separate
+button. It prepares a plan for Originals\[Starting folder name], asks for explicit
+confirmation with No selected by default, and permanently deletes only unchanged
+archived Word files with an unchanged matching PDF and a verified conversion record.
+Unrecorded, edited, missing-PDF, legacy-without-PDF-checksum and redirected files
+are retained and reported. Starting files, PDFs, REVIEW copies, other archive roots
+and logs are not deleted by this action. It leaves folders and safety records.
+No original files are deleted merely by installing the update or preparing a plan.
+
+Detailed review now displays the conversion result, checks file availability and
+disables missing-PDF links with an explicit label. File opening uses literal paths,
+including bracketed filenames. Link availability is refreshed after review actions.
+Word error summaries retain the actual exception message instead of PowerShell's
+underline. Older unreadable review reasons are recovered for display from matching
+local diagnostics when present; the original workbook is not rewritten on opening.
+In version 1.12.0, legacy .doc files with unlocked DATE/TIME fields remained blocked
+to protect their saved visible values. Version 1.12.1 adds pre-opening freezing of
+validated saved results; the draft exception cannot bypass conversion failures.
+
+VERSION 1.11.1 REVIEW DISPLAY AND WORD RESPONSE FIXES
+Detailed review explicitly enumerates JSON document rows on Windows PowerShell
+5.1, so filenames, reasons, decision labels and action-button states bind to each
+document instead of showing Object[] Array for the entire report.
+Published Word replies retry temporary read/acknowledgement permission or missing-
+file errors for up to five seconds. A parsed reply is kept while its acknowledgement
+is retried; the document is not exported again. Recovery/failure events are logged
+without response contents. Persistent failures still retain originals and use the
+existing error/REVIEW handling. Malformed JSON and other errors are not hidden.
+
+VERSION 1.11.0 PERFORMANCE OPTIONS
+Field freezing and OOXML property-category inspection run on TEMP copies in the
+preparation threads. Redundant COM property inventory is skipped for .docx/.docm;
+legacy .doc files still use the COM inspector. A short preparation lookahead and
+overlapped Word startup reduce initial waiting on large or remote folders. This
+does not limit pending verification: Verification queue limit still defaults to 0.
+Reusable PDF workers warm up while Word starts and receive the next available job
+when idle. One ordered reporting thread writes results and REVIEW copies; completion
+waits for it and all PDF workers. Required flushes, checksums and recovery records
+remain in place. Compiled application helper code is cached under Windows TEMP;
+this cache contains no documents or document data and falls back to compilation
+when missing, damaged or inaccessible.
+
+Open Advanced performance options for CPU scheduling, performance CPU sets and
+larger-file-first ordering. These are off by default and remembered across sessions.
+Word /a startup was tested but is not offered for conversion in this release.
+Independent comparisons eventually found glyph-position differences despite
+identical text and embedded fonts. Normal Word startup remains required to preserve
+the existing rendering environment. Internal /a helpers are retained for research
+tests, not as an enabled conversion mode. Verification was not relaxed.
+
+CPU changes apply only to the converter's proven owned Word/PDF worker processes.
+Performance CPU sets are detected from Windows efficiency classes, never fixed CPU
+numbers. Unsupported or uniform CPU topology leaves normal scheduling in place.
+Optional Word private-memory/handle and verifier memory thresholds recycle workers
+between documents; 0 disables recycling and is the default. Diagnostics record
+Word, host and verifier resources to help tune long queues. Thresholds are not a
+hard memory cap, and restarting workers adds time. Verbose layout diagnostics are
+off by default because extra Word statistics can force pagination. Normal error
+and privacy logs, all-page text/pixel verification and privacy checks stay enabled.
 
 ALWAYS-ON WORD EXPORT GUARDS
 Every document verifies the conversion process identity, six required Word options,

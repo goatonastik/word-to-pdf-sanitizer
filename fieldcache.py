@@ -1,4 +1,4 @@
-"""Freeze saved environment-dependent Word field values in TEMP DOCX/DOCM copies."""
+"""Freeze saved environment-dependent Word field values in TEMP working copies."""
 from pathlib import Path
 import re
 import zipfile
@@ -6,7 +6,7 @@ import os
 from fileops import native_path
 
 W='http://schemas.openxmlformats.org/wordprocessingml/2006/main'
-DYNAMIC={'DATE','TIME','PRINTDATE','USERNAME','USERINITIALS','USERADDRESS','CREATEDATE','SAVEDATE','FILESIZE'}
+DYNAMIC={'DATE','TIME','PRINTDATE','USERNAME','USERINITIALS','USERADDRESS','CREATEDATE','SAVEDATE','FILESIZE','TEMPLATE'}
 STORY=re.compile(r'^word/(?:document|header\d+|footer\d+|footnotes|endnotes|comments|glossary/document)\.xml$')
 
 
@@ -18,6 +18,9 @@ def field_name(code):
 def freeze_saved_fields(path):
     """Set only field-lock/refresh flags; never rewrite field results or source files."""
     path=Path(path)
+    if path.suffix.lower()=='.doc':
+        from legacyfields import freeze_legacy_fields
+        return freeze_legacy_fields(path)
     if path.suffix.lower() not in ('.docx','.docm'):return {}
     from lxml import etree
     changed={};types=set();locked=0

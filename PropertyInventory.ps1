@@ -1,6 +1,6 @@
 # Read COM property categories inside C# to avoid PowerShell COM enumeration quirks.
 if (-not ('WordPdfPropertyInventory' -as [type])) {
- Add-Type -TypeDefinition @'
+ $definition=@'
 using System;
 using System.Collections.Generic;
 using System.Reflection;
@@ -36,4 +36,6 @@ public static class WordPdfPropertyInventory {
     }
 }
 '@
+ . (Join-Path $PSScriptRoot 'CompiledHelpers.ps1')
+ Add-WordCachedType 'WordPdfPropertyInventory' $definition
 }

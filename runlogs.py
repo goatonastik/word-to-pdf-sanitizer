@@ -37,7 +37,10 @@ class RunLogs:
 
     def path(self, folder, kind, extension):
         if extension=='csv':
-            recovery=(self.recovery_root or Path(folder)/'.report-recovery')/self.name
+            # Internal storage needs a short stable key, not a second copy of the
+            # human-readable queue label. Keep that label in the journal filename.
+            recovery_key='queue-'+hashlib.sha256(self.name.encode('utf-8')).hexdigest()[:24]
+            recovery=(self.recovery_root or Path(folder)/'.report-recovery')/recovery_key
             os.makedirs(native_path(recovery),exist_ok=True)
             path=recovery/f'{self.name} - {kind} FAILED.csvlog'
             self.reports[str(path)]=(Path(folder),kind)

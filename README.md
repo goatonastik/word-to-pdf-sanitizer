@@ -58,3 +58,7 @@ conversion reports, restoration records and client documents are excluded.
 ## Updates
 
 Starting with v1.13.0, click **Update** while the app is idle. It checks GitHub Releases first and then the synced OneDrive Codex Releases folder. It verifies the package checksum, closes the old window, and opens the updated app automatically.
+
+### 1.13.1 update confirmation
+
+A successful no-update check shows an owned "You are up to date" OK popup. The HTTPS reader uses Windows certificate validation if Python cannot build the issuer chain, preserving validation, HTTPS-only redirects, size/time limits, and the verified OneDrive fallback. Settings and documents are excluded from the release ZIP. Focused state, transport, checksum and rollback checks passed; native desktop visual checks were blocked in the test environment.

@@ -10,11 +10,13 @@ import os
 from pathlib import Path, PureWindowsPath
 import re
 import shutil
+import ssl
 import stat
 import subprocess
 import tempfile
 import time
 from urllib.request import Request, urlopen
+from urllib.error import URLError
 import zipfile
 
 REPO = 'goatonastik/word-to-pdf-sanitizer'
@@ -23,7 +25,7 @@ FILES = frozenset('''
 CompiledHelpers.ps1 convert.py debugtrace.py
 Export-Session.ps1 fieldcache.py fileops.py Instructions.txt Interface.ps1
 legacyfields.py LogTail.ps1 maintenance.py pipeline.py
-process_metrics.py ProcessLauncher.ps1 PropertyInventory.ps1 reports.py
+process_metrics.py ProcessLauncher.ps1 PropertyInventory.ps1 reports.py fetch_release.ps1
 review_manager.py runlogs.py updater.py UpdateUI.ps1 VERSION.txt WordExportGuards.ps1
 WordSessionSupport.ps1 WordStartup.ps1
 '''.split()) | {'Convert Word to PDF.cmd', 'Open Word to PDF.cmd'}
@@ -42,11 +44,39 @@ def version(value):
     return tuple(map(int, value.split('.')))
 
 
+def read_release_url(request, limit, timeout):
+    try:
+        with urlopen(request, timeout=timeout) as response:
+            contents = response.read(limit + 1)
+    except URLError as error:
+        if os.name != 'nt' or not isinstance(error.reason, ssl.SSLCertVerificationError):
+            raise
+        # Use Windows' HTTPS trust-chain validation if OpenSSL lacks an issuer.
+        # Certificate verification remains enabled in the Windows transport.
+        shell = Path(os.environ.get('SystemRoot', r'C:\Windows')) / 'System32/WindowsPowerShell/v1.0/powershell.exe'
+        environment = os.environ.copy()
+        environment.pop('PSModulePath', None)
+        try:
+            completed = subprocess.run(
+                [str(shell), '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass',
+                 '-File', str(Path(__file__).with_name('fetch_release.ps1'))],
+                input=json.dumps({'url': request.full_url, 'limit': limit, 'timeout': timeout}).encode('ascii'),
+                capture_output=True, timeout=timeout + 5, env=environment,
+                creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+        except subprocess.TimeoutExpired as timeout_error:
+            raise OSError('Windows HTTPS request timed out.') from timeout_error
+        if completed.returncode:
+            raise OSError(completed.stderr.decode('utf-8', errors='replace').strip() or 'Windows HTTPS request failed.')
+        contents = completed.stdout
+    if len(contents) > limit:
+        raise ValueError('Release response exceeds its size limit.')
+    return contents
+
+
 def github_release(current):
     request = Request(f'https://api.github.com/repos/{REPO}/releases/latest',
                       headers={'User-Agent': 'WordPdfSanitizer-Updater', 'Accept': 'application/vnd.github+json'})
-    with urlopen(request, timeout=8) as response:
-        release = json.loads(response.read(1024 * 1024))
+    release = json.loads(read_release_url(request, 1024 * 1024, 8))
     tag = release['tag_name']
     available = tag.removeprefix('v')
     if release.get('draft') or release.get('prerelease') or version(available) <= current:
@@ -59,8 +89,7 @@ def github_release(current):
     checksum = asset.get('digest') or ''
     if not re.fullmatch(r'sha256:[0-9a-fA-F]{64}', checksum):
         raise ValueError('GitHub release is missing its SHA-256 checksum.')
-    with urlopen(Request(url, headers={'User-Agent': 'WordPdfSanitizer-Updater'}), timeout=12) as response:
-        contents = response.read(MAX_ZIP + 1)
+    contents = read_release_url(Request(url, headers={'User-Agent': 'WordPdfSanitizer-Updater'}), MAX_ZIP, 12)
     return available, contents, checksum[7:]
 
 

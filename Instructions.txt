@@ -1,6 +1,6 @@
-WORD TO PDF SANITIZER - VERSION 1.13.0
+WORD TO PDF SANITIZER - VERSION 1.13.1
 
-VERSION 1.13.0 ONE-CLICK UPDATE
+VERSION 1.13.1 ONE-CLICK UPDATE
 Click Update when the app is idle. It checks GitHub first, then the synced
 OneDrive Codex Releases folder if GitHub has no usable newer release. It verifies
 the release ZIP and closes and reopens the app automatically. Updates replace

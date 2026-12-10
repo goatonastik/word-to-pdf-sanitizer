@@ -65,7 +65,10 @@ $updateTimer.Add_Tick({
     $script:updateHandoff=$true
     $window.Close()
    }
-   'current' { Finish-UpdateCheck "You're up to date (v$appVersion)." }
+   'current' {
+    Finish-UpdateCheck 'You are up to date'
+    [Windows.MessageBox]::Show($window,'You are up to date','Update',[Windows.MessageBoxButton]::OK,[Windows.MessageBoxImage]::Information) | Out-Null
+   }
    'error' { throw [string]$result.message }
    default { throw 'The update helper returned an unknown status.' }
   }

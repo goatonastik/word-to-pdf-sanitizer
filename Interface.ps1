@@ -67,6 +67,7 @@ if (!$Check) {
     </StackPanel></Expander>
     <CheckBox Name="ShowReviewPopup" IsChecked="True" Margin="0,4"><TextBlock Text="Show pop up dialogue box if files flagged for review" TextWrapping="Wrap"/></CheckBox>
     <CheckBox Name="IgnoreDraftRevisionReview" IsChecked="False" Margin="0,4" ToolTip="Case-insensitive filename match for draft. Suppresses only the tracked-changes review warning; visible tracked changes remain preserved. Comments and failures still require review."><TextBlock Text="Ignore tracked-change review flag when filename contains 'draft'" TextWrapping="Wrap"/></CheckBox>
+    <CheckBox Name="DeleteMarkedFolders" IsChecked="True" Margin="0,4" ToolTip="Before batch conversion, move subfolders named exactly DELETE (uppercase) and everything inside them to the Recycle Bin. Preview lists them."><TextBlock Text="Delete folder and contents if folder is named exactly 'DELETE'" TextWrapping="Wrap"/></CheckBox>
     <CheckBox Name="WarnExistingWord" IsChecked="True" Margin="0,4"><TextBlock Text="Warn before converting when Microsoft Word is already open" TextWrapping="Wrap"/></CheckBox>
     <CheckBox Name="DebugLogging" IsChecked="True" Margin="0,4" ToolTip="Records operation stages, paths, lengths, worker activity and exceptions. Does not deliberately log document text or property values."><TextBlock Text="Enable debug logging (for troubleshooting)" TextWrapping="Wrap"/></CheckBox>
     <CheckBox Name="Sound" Content="Completion ding" IsChecked="True" Margin="0,4"/>
@@ -91,7 +92,7 @@ $window = [Windows.Markup.XamlReader]::Load((New-Object System.Xml.XmlNodeReader
 $window.Title = 'Word to PDF Sanitizer v' + $appVersion
 $controls = @{}
 foreach ($name in 'Root','Archive','BrowseRoot','BrowseArchive','Destination','HideText','HideProperties','PreserveVisibleRevisions','RemoveAllComments','StripMetadata','Preview','Start','Status','Log','Progress','Counts','Sound','OpenLogs','RemoveLinks','ExcludeTags','QueueLimit','VerifierWorkers','PrivacyReport','ShowReviewPopup','OpenReview','DebugLogging') { $controls[$name] = $window.FindName($name) }
-foreach($name in 'UpdateApp','CopyLog','RestoreOriginals','DeleteLogs','DeleteOriginals','Reports','OpenReport','OpenDetailedReport','WarnExistingWord','IgnoreDraftRevisionReview') { $controls[$name]=$window.FindName($name) }
+foreach($name in 'UpdateApp','CopyLog','RestoreOriginals','DeleteLogs','DeleteOriginals','Reports','OpenReport','OpenDetailedReport','WarnExistingWord','IgnoreDraftRevisionReview','DeleteMarkedFolders') { $controls[$name]=$window.FindName($name) }
 $performanceControls=@('WordPriority','DisableWordEco','LowerVerifierPriority','PreferPerformanceCores','LargeFirst','VerboseLayoutLogging','PrefetchDocuments','WordRecyclePrivateMB','WordRecycleHandleCount','VerifierRecyclePrivateMB')
 foreach($name in $performanceControls){$controls[$name]=$window.FindName($name)}
 $settingsPath = Join-Path $PSScriptRoot 'preferences.json'
@@ -104,6 +105,7 @@ function Save-Preferences {
  $values = @{root=$controls.Root.Text; archive=$controls.Archive.Text; hideText=[bool]$controls.HideText.IsChecked; preserveVisibleRevisions=[bool]$controls.PreserveVisibleRevisions.IsChecked; removeAllComments=[bool]$controls.RemoveAllComments.IsChecked; stripMetadata=[bool]$controls.StripMetadata.IsChecked; excludeProperties=[bool]$controls.HideProperties.IsChecked; removeLinks=[bool]$controls.RemoveLinks.IsChecked; excludeTags=[bool]$controls.ExcludeTags.IsChecked; queueLimit=[int]$controls.QueueLimit.Text; verifierWorkers=[int]$controls.VerifierWorkers.Text; showReviewPopup=[bool]$controls.ShowReviewPopup.IsChecked; debugLogging=[bool]$controls.DebugLogging.IsChecked; schema=3; sound=[bool]$controls.Sound.IsChecked}
  $values.warnExistingWord=[bool]$controls.WarnExistingWord.IsChecked
  $values.ignoreDraftRevisionReview=[bool]$controls.IgnoreDraftRevisionReview.IsChecked
+ $values.deleteMarkedFolders=[bool]$controls.DeleteMarkedFolders.IsChecked
  $values.wordStartupMode='normal'
  $values.wordPriority=if($controls.WordPriority.IsChecked){'aboveNormal'}else{'normal'}
  $values.verifierPriority=if($controls.LowerVerifierPriority.IsChecked){'belowNormal'}else{'normal'}
@@ -145,7 +147,7 @@ if (Test-Path -LiteralPath $settingsPath) {
    if ($null -ne $saved.queueLimit) { $controls.QueueLimit.Text=[string]$saved.queueLimit }
    if ($null -ne $saved.verifierWorkers) { $controls.VerifierWorkers.Text=[string]$saved.verifierWorkers }
   }
-  foreach ($name in 'Sound','ShowReviewPopup','DebugLogging','WarnExistingWord','IgnoreDraftRevisionReview') { if ($null -ne $saved.$name) { $controls[$name].IsChecked = [bool]$saved.$name } }
+  foreach ($name in 'Sound','ShowReviewPopup','DebugLogging','WarnExistingWord','IgnoreDraftRevisionReview','DeleteMarkedFolders') { if ($null -ne $saved.$name) { $controls[$name].IsChecked = [bool]$saved.$name } }
   $controls.WordPriority.IsChecked=($saved.wordPriority -eq 'aboveNormal')
   $controls.LowerVerifierPriority.IsChecked=($saved.verifierPriority -eq 'belowNormal')
   foreach($name in 'DisableWordEco','PreferPerformanceCores','LargeFirst','VerboseLayoutLogging'){if($null -ne $saved.$name){$controls[$name].IsChecked=[bool]$saved.$name}}
@@ -427,6 +429,7 @@ function Run-Conversion($preview) {
   $script:maintenanceMode=$false
   $script:lastPrivacyReport=$null
   $controls.RestoreOriginals.IsEnabled=$false; $controls.DeleteLogs.IsEnabled=$false;$controls.DeleteOriginals.IsEnabled=$false;$controls.IgnoreDraftRevisionReview.IsEnabled=$false
+  $controls.DeleteMarkedFolders.IsEnabled=$false
   foreach($name in $performanceControls){$controls[$name].IsEnabled=$false}
   foreach ($name in 'Start','Preview','Root','Archive','BrowseRoot','BrowseArchive','HideText','HideProperties','PreserveVisibleRevisions','RemoveAllComments','StripMetadata','RemoveLinks','ExcludeTags','QueueLimit','VerifierWorkers','PrivacyReport','DebugLogging') { $controls[$name].IsEnabled = $false }
   $controls.Progress.Value = 0; $controls.Progress.IsIndeterminate = $true
@@ -559,6 +562,7 @@ $timer.Add_Tick({
   $controls.PrivacyReport.IsEnabled=[bool]($script:lastPrivacyReport -and (Test-Path -LiteralPath $script:lastPrivacyReport))
   $script:running = $null
   $controls.RestoreOriginals.IsEnabled=$true; $controls.DeleteLogs.IsEnabled=$true;$controls.DeleteOriginals.IsEnabled=$true;$controls.IgnoreDraftRevisionReview.IsEnabled=$true
+  $controls.DeleteMarkedFolders.IsEnabled=$true
   foreach($name in $performanceControls){$controls[$name].IsEnabled=$true}
   Refresh-Reports
   if (!$script:isPreview -and $controls.Sound.IsChecked) { [System.Media.SystemSounds]::Asterisk.Play() }
@@ -593,7 +597,7 @@ if ($Check) {
  if($window.Title -ne ('Word to PDF Sanitizer v'+$appVersion)) { throw 'Window title does not contain the current version.' }
  if(!$controls.Reports -or !$controls.OpenReport -or !$controls.OpenDetailedReport) { throw 'Report picker controls are missing.' }
  if(!$controls.UpdateApp) { throw 'Update button is missing.' }
- if(!$controls.DeleteOriginals -or !$controls.DeleteLogs -or !$controls.IgnoreDraftRevisionReview){throw 'Separate cleanup or draft review controls are missing.'}
+ if(!$controls.DeleteOriginals -or !$controls.DeleteLogs -or !$controls.IgnoreDraftRevisionReview -or !$controls.DeleteMarkedFolders){throw 'Cleanup or draft review controls are missing.'}
  foreach($node in $layout.SelectNodes('//*[local-name()="TextBlock"]')) { if($node.Text -eq 'Word to PDF Sanitizer') { throw 'Redundant in-window program name remains.' } }
  [void](New-ReviewDialog)
  $wordNotice=New-ExistingWordDialog 2
@@ -644,7 +648,7 @@ if ($Check) {
   $controls.IgnoreDraftRevisionReview.IsChecked=$true
   Save-Preferences
   $serialized=[IO.File]::ReadAllText($settingsPath)
-  foreach($key in 'disableWordEco','preferPerformanceCores','largeFirst','verboseLayoutLogging','prefetchDocuments','wordRecyclePrivateMB','wordRecycleHandleCount','verifierRecyclePrivateMB','ignoreDraftRevisionReview'){
+  foreach($key in 'disableWordEco','preferPerformanceCores','largeFirst','verboseLayoutLogging','prefetchDocuments','wordRecyclePrivateMB','wordRecycleHandleCount','verifierRecyclePrivateMB','ignoreDraftRevisionReview','deleteMarkedFolders'){
    if(![regex]::IsMatch($serialized,('"'+$key+'"\s*:'))){throw ('Preference key does not match Python: '+$key)}
   }
  } finally {

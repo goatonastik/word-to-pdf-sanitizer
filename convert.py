@@ -129,9 +129,10 @@ def validate_review_root(root,archive,review):
                 raise ValueError('Starting, originals archive and #REVIEW must be separate folders; none may contain another.')
 
 
-def documents(root, audit=None):
+def documents(root, audit=None, *, find_delete_folders=False):
     if audit is None: audit={}
     audit.update(foldersScanned=0,wordDocuments=0,otherFiles=0,excludedLinks=0,lockFiles=0,errors=[],folders=[])
+    audit['deleteFolders']=[]
     def failed(error):
         audit['errors'].append(dict(path=str(display_path(error.filename)) if error.filename else '(unknown)',error=str(error)))
     # Do not follow directory junctions/symlinks or process Word lock files.
@@ -141,8 +142,14 @@ def documents(root, audit=None):
         allowed=[]
         for name in sorted(dirs):
             try:
-                if is_link(folder/name): audit['excludedLinks']+=1
-                else: allowed.append(name)
+                path=folder/name
+                if is_link(path):
+                    audit['excludedLinks']+=1
+                elif find_delete_folders and name=='DELETE':
+                    info=os.lstat(native_path(path))
+                    audit['deleteFolders'].append(dict(path=str(path),identity=(info.st_dev,info.st_ino)))
+                else:
+                    allowed.append(name)
             except OSError as error: failed(error)
         dirs[:]=allowed
         row=dict(folder=str(folder),wordDocuments=0,otherFiles=0,otherExtensions={})

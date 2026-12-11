@@ -27,7 +27,7 @@ DEFAULTS = dict(hideText=True, excludeProperties=True, preserveVisibleRevisions=
                 verboseLayoutLogging=False,largeFirst=False,wordRecyclePrivateMB=0,wordRecycleHandleCount=0,asyncReporting=True,
                 wordStartupMode='normal',wordPriority='normal',disableWordEco=False,verifierPriority='normal',
                 verifierRecyclePrivateMB=0,overlapWordStartup=True,preferPerformanceCores=False,warmVerifiers=True,
-                ignoreDraftRevisionReview=False)
+                ignoreDraftRevisionReview=False,deleteMarkedFolders=True)
 
 
 def warm_verifier(config):
@@ -443,7 +443,7 @@ def batch(root, archive, timeout=180, preview=False):
         for failure in report_errors:
             core.DEBUG_LOG.event('excel_report_error',**failure)
         core.progress(reportErrors=report_errors,phase=previous_phase)
-        errors=bool(core.PROGRESS.get('failed',0) or core.PROGRESS.get('partial',0) or core.PROGRESS.get('reviewCopyErrors',0) or core.PROGRESS.get('fatalError') or core.PROGRESS.get('reportWriteErrors',0) or core.PROGRESS.get('wordRecoveryErrors',0) or report_errors)
+        errors=bool(core.PROGRESS.get('failed',0) or core.PROGRESS.get('partial',0) or core.PROGRESS.get('reviewCopyErrors',0) or core.PROGRESS.get('fatalError') or core.PROGRESS.get('reportWriteErrors',0) or core.PROGRESS.get('wordRecoveryErrors',0) or core.PROGRESS.get('folderRemovalErrors',0) or report_errors)
         mapping=catalog.finalize(completed,errors)
         if catalog.finalization_errors:
             errors=True
@@ -497,20 +497,48 @@ def _batch(root, archive, timeout=180, preview=False):
     scan_path=core.RUN_LOGS.path(logs,'scan-report','csv')
     scan={}
     debug.stage('scanning folders',dict(source=root,archive=archive,review=review_root))
-    files = list(core.documents(root,scan))
     only=getattr(core,'ONLY_DOCUMENT',None)
+    files = list(core.documents(root,scan,find_delete_folders=config.get('deleteMarkedFolders') is True and not only))
     if only:
         files=[path for path in files if path.resolve()==Path(only).resolve()]
         if not files:raise FileNotFoundError('The selected document is no longer available for one-document conversion.')
     debug.event('scan_completed',scan=scan)
     with open(core.native_path(scan_path),'x',newline='',encoding='utf-8-sig') as scan_stream:
         writer=csv.writer(scan_stream)
-        writer.writerow(['Folder','Eligible Word files','Other files','Other extensions/counts','Scan error'])
+        writer.writerow(['Folder','Eligible Word files','Other files','Other extensions/counts','Scan error','DELETE folder action'])
         for row in scan['folders']:
             writer.writerow([row['folder'],row['wordDocuments'],row['otherFiles'],json.dumps(row['otherExtensions']),''])
         for error in scan['errors']: writer.writerow([error['path'],'','','',error['error']])
+        removed=removal_errors=0
+        if scan['deleteFolders']:
+            from delete_folders import recycle_folder,validate_delete_folder
+            if not preview and not scan['errors']:
+                core.progress(phase='Moving marked DELETE folders to Recycle Bin')
+            for entry in scan['deleteFolders']:
+                folder=Path(entry['path'])
+                if scan['errors']:
+                    outcome='Not removed because the scan was incomplete'
+                else:
+                    try:
+                        if preview:
+                            validate_delete_folder(root,folder,entry['identity'],core.HERE.resolve())
+                            outcome='Would move to Recycle Bin'
+                        else:
+                            recycle_folder(root,folder,entry['identity'],core.HERE.resolve())
+                            outcome='Moved to Recycle Bin'
+                            removed+=1
+                    except (OSError,ValueError) as error:
+                        label='Retained' if os.path.lexists(core.native_path(folder)) else 'Removal could not be verified'
+                        outcome=f'{label}: {error}'
+                        removal_errors+=1
+                writer.writerow([folder,'','','','',outcome])
+                scan_stream.flush()
+                os.fsync(scan_stream.fileno())
+                print(f'DELETE folder: {outcome}: {folder}',flush=True)
+                debug.event('delete_folder',path=str(folder),outcome=outcome)
         scan_stream.flush();os.fsync(scan_stream.fileno())
-    core.progress(total=len(files),scanReport=str(scan_path),scanFolders=scan['foldersScanned'],scanOtherFiles=scan['otherFiles'])
+    core.progress(total=len(files),scanReport=str(scan_path),scanFolders=scan['foldersScanned'],scanOtherFiles=scan['otherFiles'],
+                  foldersRecycled=removed,folderRemovalErrors=removal_errors)
     print(f'Starting directory: {root}\nArchive directory: {archive}\nREVIEW directory: {review_root}\nScan: {scan["foldersScanned"]} folders, {len(files)} eligible Word files (.doc, .docx, .docm), {scan["otherFiles"]} other files, {scan["lockFiles"]} lock files, {scan["excludedLinks"]} filesystem links excluded.',flush=True)
     if scan['errors']:
         raise RuntimeError('Folder scan was incomplete. No documents converted. See scan report: '+str(scan_path))

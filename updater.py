@@ -22,7 +22,7 @@ import zipfile
 REPO = 'goatonastik/word-to-pdf-sanitizer'
 PROJECT = 'Word to PDF Sanitizer'
 FILES = frozenset('''
-CompiledHelpers.ps1 convert.py debugtrace.py
+CompiledHelpers.ps1 convert.py debugtrace.py delete_folders.py
 Export-Session.ps1 fieldcache.py fileops.py Instructions.txt Interface.ps1
 legacyfields.py LogTail.ps1 maintenance.py pipeline.py
 process_metrics.py ProcessLauncher.ps1 PropertyInventory.ps1 reports.py fetch_release.ps1

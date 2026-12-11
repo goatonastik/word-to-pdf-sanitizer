@@ -1,4 +1,14 @@
-WORD TO PDF SANITIZER - VERSION 1.14.1
+WORD TO PDF SANITIZER - VERSION 1.15.0
+
+VERSION 1.15.0 DELETE FOLDER OPTION
+By default, a batch moves subfolders named exactly DELETE (uppercase) and their
+entire contents to the Windows Recycle Bin before converting documents. The rule
+applies at any depth under Starting and skips the selected folder itself.
+Preview lists the planned removals without removing files. The scan report
+records each outcome. A folder Windows cannot recycle is retained and reported
+as an error. The app does not follow links or recycle folders containing links.
+Untick the option to process these folders like ordinary input folders. Retrying
+a single document in Detailed Review does not remove any folders.
 
 VERSION 1.14.1 WORD OPEN RETRY
 When Word returns 0x800A1066 while opening a temporary working copy, the app

@@ -9,7 +9,7 @@ from tempfile import TemporaryDirectory, gettempdir
 import convert as core
 from fieldcache import freeze_saved_fields
 from fileops import copy_hashed, copy_verified
-from pipeline import DEFAULTS, WordSession, atomic_json, read_settings, working_copy_path
+from pipeline import DEFAULTS, WordDocumentError, WordSession, atomic_json, concise_error, read_settings, working_copy_path
 
 METHODS = {'force': 'Word reference PDF', 'raster': 'Image-only PDF'}
 DPI_CHOICES = (144, 300, 600)
@@ -84,6 +84,20 @@ def make_candidate(source, settings_path, folder, method, dpi):
         worker = WordSession(workspace, settings, 90)
         try:
             worker.export(working, raw, lambda: None, source.name, reference_only=True)
+        except WordDocumentError as error:
+            stage = error.audit.get('wordStage') or 'Word reference export'
+            code = error.audit.get('wordHResult')
+            retry = error.audit.get('wordOpenRetry')
+            detail = f'{stage}: {concise_error("WordDocumentError: " + str(error))}'
+            if code and code != '80131501':
+                detail += f' (0x{code})'
+            if retry and retry['outcome']=='Skipped':
+                detail += '\n'+retry['reason']
+            elif retry:
+                detail += f"\nRetry also failed. Temporary paths were {retry['firstCharacters']} and {retry['retryCharacters']} characters."
+            if stage == 'Opening temporary document':
+                detail += '\nWord could not create a reference for Force Convert or Rasterize.'
+            raise ValueError(detail) from error
         finally:
             worker.close()
         baseline = Path(str(raw) + '.baseline.pdf')

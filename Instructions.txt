@@ -1,4 +1,12 @@
-WORD TO PDF SANITIZER - VERSION 1.14.0
+WORD TO PDF SANITIZER - VERSION 1.14.1
+
+VERSION 1.14.1 WORD OPEN RETRY
+When Word returns 0x800A1066 while opening a temporary working copy, the app
+retries once if a shorter path can keep the same filename. Word still opens
+read-only, and the regular document guards
+and PDF verification apply. Detailed Review shows the retry and path lengths
+when the document still fails. Force Convert and Rasterize require Word to open
+the document and produce its appearance reference.
 
 VERSION 1.14.0 CONVERSION RECOVERY
 In Detailed Review, open Details / Retry to see the failure stage, Word error

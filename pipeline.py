@@ -251,9 +251,47 @@ class WordSession:
                 time.sleep(.05)
 
     def export(self, source, output, tick, original_name=None, *, reference_only=False):
-        self.debug.stage('submitting Word export',dict(source=source,output=output))
-        atomic_json(self.workspace / 'job.json', dict(source=str(source), output=str(output),originalName=original_name or source.name,ooxmlInventory=source.suffix.lower() in ('.docx','.docm') and zipfile.is_zipfile(source),referenceOnly=reference_only))
-        return self.wait('result.json', tick)
+        original_name = original_name or source.name
+        ooxml = source.suffix.lower() in ('.docx','.docm') and zipfile.is_zipfile(source)
+
+        def submit(path):
+            self.debug.stage('submitting Word export',dict(source=path,output=output))
+            atomic_json(self.workspace/'job.json', dict(source=str(path), output=str(output),
+                        originalName=original_name, ooxmlInventory=ooxml, referenceOnly=reference_only))
+            return self.wait('result.json', tick)
+
+        try:
+            return submit(source)
+        except WordDocumentError as error:
+            code = str(error.audit.get('wordHResult','')).upper().removeprefix('0X')
+            if (error.audit.get('wordStage') != 'Opening temporary document'
+                    or code != '800A1066'):
+                raise
+            # Drop the per-document directory without changing the filename.
+            retry = self.workspace/source.name
+            if len(str(retry)) >= len(str(source)) or os.path.lexists(core.native_path(retry)):
+                error.audit['wordOpenRetry'] = dict(outcome='Skipped', firstCharacters=len(str(source)),
+                    reason='No shorter temporary path was available with the same filename.')
+                raise
+        attempt = dict(firstCharacters=len(str(source)),
+                       retryCharacters=len(str(retry)),
+                       firstWordHResult=code,
+                       filenamePreserved=retry.name==original_name)
+        self.debug.event('word_open_retry', **attempt)
+        copied = False
+        try:
+            copy_hashed(source,retry)
+            copied = True
+            result = submit(retry)
+            result.setdefault('audit',{})['wordOpenRetry'] = dict(attempt, outcome='Recovered')
+            return result
+        except WordDocumentError as error:
+            error.audit['wordOpenRetry'] = dict(attempt, outcome='Failed')
+            raise
+        finally:
+            if copied:
+                try:remove_readonly(retry)
+                except OSError as error:self.debug.exception('cleaning retry copy',error)
 
     def close(self, force=False):
         if getattr(self,'closed',False):return

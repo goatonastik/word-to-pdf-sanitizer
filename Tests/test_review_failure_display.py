@@ -9,6 +9,56 @@ from reports import build_excel
 
 
 class Tests(unittest.TestCase):
+    def test_open_error_retries_once_at_shorter_path_with_same_name(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory);sub=root/'generated-first-copy';sub.mkdir()
+            source=sub/'Original.docx';source.write_bytes(b'Prepared Word contents')
+            worker=pipeline.WordSession.__new__(pipeline.WordSession)
+            worker.workspace=root;worker.debug=pipeline.DebugLog()
+            calls=[]
+            def wait(_,tick):
+                job=json.loads((root/'job.json').read_text())
+                calls.append(job)
+                self.assertEqual(Path(job['source']).read_bytes(),source.read_bytes())
+                self.assertEqual(job['originalName'],source.name)
+                self.assertTrue(job['referenceOnly'])
+                if len(calls)==1:
+                    raise pipeline.WordDocumentError('Command failed',
+                        dict(wordStage='Opening temporary document',wordHResult='800A1066'))
+                return {'ok':True,'audit':{}}
+            worker.wait=wait
+            answer=worker.export(source,root/'raw.pdf',lambda:None,reference_only=True)
+            self.assertEqual(len(calls),2)
+            self.assertEqual(Path(calls[1]['source']),root/source.name)
+            self.assertFalse((root/source.name).exists())
+            self.assertEqual(answer['audit']['wordOpenRetry']['outcome'],'Recovered')
+            self.assertTrue(source.exists())
+
+    def test_post_open_error_is_not_retried(self):
+        from unittest.mock import Mock
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory);source=root/'Fixture.doc';source.write_bytes(b'Fixture')
+            worker=pipeline.WordSession.__new__(pipeline.WordSession)
+            worker.workspace=root;worker.debug=pipeline.DebugLog()
+            worker.wait=Mock(side_effect=pipeline.WordDocumentError('Command failed',
+                dict(wordStage='Exporting prepared PDF',wordHResult='800A1066')))
+            with self.assertRaisesRegex(pipeline.WordDocumentError,'Command failed'):
+                worker.export(source,root/'raw.pdf',lambda:None)
+            worker.wait.assert_called_once()
+
+    def test_open_retry_is_skipped_when_path_is_already_compact(self):
+        from unittest.mock import Mock
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory);source=root/'Fixture.doc';source.write_bytes(b'Fixture')
+            worker=pipeline.WordSession.__new__(pipeline.WordSession)
+            worker.workspace=root;worker.debug=pipeline.DebugLog()
+            worker.wait=Mock(side_effect=pipeline.WordDocumentError('Command failed',
+                dict(wordStage='Opening temporary document',wordHResult='0x800a1066')))
+            with self.assertRaises(pipeline.WordDocumentError) as failed:
+                worker.export(source,root/'raw.pdf',lambda:None)
+            self.assertEqual(failed.exception.audit['wordOpenRetry']['outcome'],'Skipped')
+            worker.wait.assert_called_once()
+
     def test_word_exception_summary_keeps_actual_error_not_squiggle(self):
         text='Traceback (most recent call last):\n  File "worker.py", line 3\npipeline.WordDocumentError: System.Management.Automation.RuntimeException: Unfrozen TIME field cannot retain its saved display. at At C:\\Program\\worker.ps1:43 char:87\n\n+ ... throw message\n+             ~~~~~~~~~~~~~~~~~~~~~~\n'
         self.assertEqual(pipeline.concise_error(text),'Unfrozen TIME field cannot retain its saved display.')

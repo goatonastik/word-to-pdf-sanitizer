@@ -111,10 +111,11 @@ try {
   $doc=$null; $audit=@{wordGuardChecks=0;wordGuardSeconds=0.0;wordGuardEvents=@()}; $timing=@{}; $clock=[Diagnostics.Stopwatch]::StartNew()
   try {
    $m=[Type]::Missing; $password=[Guid]::NewGuid().ToString()
-   $audit.wordStage='Opening temporary document'
    Assert-SessionGuard 'Before document open' $true
    Trace-Word 'opening working document'
+   $audit.wordStage='Opening temporary document'
    $doc=$word.Documents.Open($job.source,$false,$true,$false,$password,$password,$false,$password,$password,$m,$m,$true,$false)
+   $audit.wordStage='Checking the opened document'
    Assert-SessionGuard 'After document open' $false
    $doc.Activate()
    Assert-SessionGuard 'After document activation' $false

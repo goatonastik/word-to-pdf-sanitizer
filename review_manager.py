@@ -91,6 +91,14 @@ def diagnostic_failure_reasons(identity_report):
                     lines=[reason]
                     if stage:lines.append(f'Stage: {stage}')
                     if code:lines.append(f'Word error code: 0x{code}')
+                    retry=audit.get('wordOpenRetry')
+                    if retry and retry['outcome']=='Skipped':
+                        lines.append(retry['reason'])
+                    elif retry:
+                        lines.append(f"Open retry: {retry['outcome']}. "
+                                     f"Temporary path lengths: {retry['firstCharacters']} and {retry['retryCharacters']} characters.")
+                    if stage and stage.startswith('Opening temporary document') and code=='800A1066':
+                        lines.append('Word rejected the open request without giving a cause. No appearance reference was generated.')
                     difference=audit.get('appearance_difference')
                     if difference:
                         lines.append(f'Page {difference.get("page")} changed at {difference.get("dpi")} DPI. Pixel bounds: {difference.get("changed_bounds")}.')

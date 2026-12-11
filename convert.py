@@ -1,5 +1,6 @@
 """Export Word documents, validate clean PDFs, and archive unchanged originals."""
 import argparse
+from contextlib import closing
 import csv
 import re
 from urllib.parse import urlsplit,unquote
@@ -302,8 +303,8 @@ def clean_and_check(raw, output, timings=None, audit=None):
     return len(checked.pages)
 
 
-def compare_reference(reference, cleaned, audit=None):
-    """Compare page text and pixels with the pre-preparation final view."""
+def compare_reference(reference, cleaned, audit=None, *, image_only=False, dpi=144):
+    """Compare page dimensions and pixels, and text for searchable PDFs."""
     with pdfium.PdfDocument(str(reference)) as before, pdfium.PdfDocument(str(cleaned)) as after:
         if len(before)!=len(after):
             raise ValueError('Appearance changed from original final view: page count differs.')
@@ -312,19 +313,22 @@ def compare_reference(reference, cleaned, audit=None):
             try:
                 if a.get_size()!=b.get_size():
                     raise ValueError(f'Appearance changed from original final view: page {i+1} size differs.')
-                original_text,current_text=a.get_textpage(),b.get_textpage()
-                try:
-                    if original_text.get_text_range()!=current_text.get_text_range():
-                        raise ValueError(f'Text changed from original reference on page {i+1}; PDF withheld and original retained.')
-                finally:original_text.close();current_text.close()
-                ba,bb=a.render(scale=2),b.render(scale=2)
+                with closing(b.get_textpage()) as current_text:
+                    if image_only:
+                        if current_text.get_text_range():
+                            raise ValueError(f'Image-only page {i+1} unexpectedly contains extractable text.')
+                    else:
+                        with closing(a.get_textpage()) as original_text:
+                            if original_text.get_text_range()!=current_text.get_text_range():
+                                raise ValueError(f'Text changed from original reference on page {i+1}; PDF withheld and original retained.')
+                ba,bb=a.render(scale=dpi/72),b.render(scale=dpi/72)
                 try:
                     if not bitmap_equal(ba,bb):
                         if audit is not None:
                             left,right=ba.to_pil(),bb.to_pil()
                             from PIL import ImageChops
                             diff=ImageChops.difference(left.convert('RGB'),right.convert('RGB'))
-                            audit['appearance_difference']=dict(page=i+1,dpi=144,pixel_dimensions=left.size,changed_bounds=diff.getbbox())
+                            audit['appearance_difference']=dict(page=i+1,dpi=dpi,pixel_dimensions=left.size,changed_bounds=diff.getbbox())
                         raise ValueError(f'Appearance changed from original final view on page {i+1}; PDF withheld and original retained.')
                 finally:
                     ba.close(); bb.close()

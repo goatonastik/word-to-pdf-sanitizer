@@ -111,14 +111,19 @@ try {
   $doc=$null; $audit=@{wordGuardChecks=0;wordGuardSeconds=0.0;wordGuardEvents=@()}; $timing=@{}; $clock=[Diagnostics.Stopwatch]::StartNew()
   try {
    $m=[Type]::Missing; $password=[Guid]::NewGuid().ToString()
+   $audit.wordStage='Opening temporary document'
    Assert-SessionGuard 'Before document open' $true
    Trace-Word 'opening working document'
    $doc=$word.Documents.Open($job.source,$false,$true,$false,$password,$password,$false,$password,$password,$m,$m,$true,$false)
    Assert-SessionGuard 'After document open' $false
    $doc.Activate()
    Assert-SessionGuard 'After document activation' $false
+   $audit.wordStage='Checking document and saved fields'
    Trace-Word 'inspecting filename fields and saved display'
    Assert-WorkingFields $doc ([IO.Path]::GetFileName($job.source)) $job.originalName
+   if($job.referenceOnly -and $doc.Permission.Enabled) {
+    throw 'Recovery export is unavailable for rights-managed documents.'
+   }
    $timing.open=$clock.Elapsed.TotalSeconds; $clock.Restart()
    $customCount=if($job.ooxmlInventory){0}else{$doc.CustomDocumentProperties.Count}
    $initialAudit=@{commentsFound=$doc.Comments.Count; revisionsFound=(Get-StoryRevisionCount $doc); customPropertiesFound=$customCount; commentsRemoved=0; revisionsAccepted=0; hiddenRangesRemoved=0; propertiesExcluded=[bool]$config.excludeProperties; tagsExcluded=[bool]$config.excludeTags}
@@ -172,12 +177,20 @@ try {
     if($doc.Comments.Count -ne 0) { throw 'Could not remove all comments; PDF withheld.' }
     $audit.commentsRemoved=$audit.commentsFound
    }
+   if($job.referenceOnly -and $config.hideText -and (Test-StoryHiddenText $doc)) {
+    throw 'Recovery from the appearance reference cannot guarantee removal of hidden-font ranges. Use the normal conversion.'
+   }
+   $audit.wordStage='Exporting Word appearance reference'
    Trace-Word 'exporting appearance reference'
    if($doc.ProtectionType -eq -1) { $doc.Repaginate() }
    Trace-Layout $doc 'reference layout ready'
    Assert-SessionGuard 'Before reference export' $true
    $doc.ExportAsFixedFormat(($job.output+'.baseline.pdf'),17,$false,0,0,1,1,$baselineItem,$false,$true,0,$false,$true,$false)
    $timing.reference_export=$clock.Elapsed.TotalSeconds; $clock.Restart()
+   if($job.referenceOnly) {
+    Assert-SessionGuard 'After reference export' $false
+   } else {
+   $audit.wordStage='Preparing revisions and hidden text'
     $referenceMarkedClean=$false
     try { $doc.Saved=$true;$referenceMarkedClean=[bool]$doc.Saved } catch { $referenceMarkedClean=$false }
    if($doc.TrackRevisions -and $doc.ProtectionType -eq -1) { $doc.TrackRevisions=$false }
@@ -212,6 +225,7 @@ try {
      Trace-Word 'reusing unchanged appearance reference as prepared PDF'
      [IO.File]::Copy(($job.output+'.baseline.pdf'),$job.output,$false)
     } else {
+     $audit.wordStage='Exporting prepared PDF'
      Trace-Word 'exporting prepared PDF'
      if($doc.ProtectionType -eq -1) { $doc.Repaginate() }
      Trace-Layout $doc 'prepared layout ready'
@@ -220,8 +234,10 @@ try {
     }
    $timing.export=$clock.Elapsed.TotalSeconds
    Assert-SessionGuard 'After PDF export' $false
+   }
    $reply=@{ok=$true; timings=$timing; audit=$audit}
   } catch {
+   $audit.wordHResult=('{0:X8}' -f $_.Exception.GetBaseException().HResult)
    Trace-Word 'document error' @{exception=$_.Exception.ToString();position=$_.InvocationInfo.PositionMessage}
    $reply=@{ok=$false; error=($_.Exception.ToString() + ' at ' + $_.InvocationInfo.PositionMessage); timings=$timing; audit=$audit;sessionBlocked=$script:sessionBlocked}
   } finally {

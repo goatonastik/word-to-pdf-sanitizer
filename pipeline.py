@@ -250,9 +250,9 @@ class WordSession:
                     raise
                 time.sleep(.05)
 
-    def export(self, source, output, tick, original_name=None):
+    def export(self, source, output, tick, original_name=None, *, reference_only=False):
         self.debug.stage('submitting Word export',dict(source=source,output=output))
-        atomic_json(self.workspace / 'job.json', dict(source=str(source), output=str(output),originalName=original_name or source.name,ooxmlInventory=source.suffix.lower() in ('.docx','.docm') and zipfile.is_zipfile(source)))
+        atomic_json(self.workspace / 'job.json', dict(source=str(source), output=str(output),originalName=original_name or source.name,ooxmlInventory=source.suffix.lower() in ('.docx','.docm') and zipfile.is_zipfile(source),referenceOnly=reference_only))
         return self.wait('result.json', tick)
 
     def close(self, force=False):
@@ -354,12 +354,12 @@ def verify_and_archive(source, target, destination, raw, clean, original_hash, c
             remove_matching(source,original_hash)
         except Exception as error:
             debug.exception(stage,error)
-            return dict(status='PDF CREATED; SOURCE RETAINED', details=traceback.format_exc(), timings=timings, audit=audit)
+            return dict(status='PDF CREATED; SOURCE RETAINED', details=traceback.format_exc(), timings=timings, audit=audit, failure_stage=stage)
         timings['archive'] = time.monotonic()-tick
         return dict(status='CONVERTED', details=f'{pages} pages; SHA256 {original_hash}', timings=timings, verifier_pid=os.getpid(), audit=audit)
     except Exception as error:
         debug.exception(stage,error)
-        return dict(status='FAILED; SOURCE RETAINED', details=traceback.format_exc(), timings=timings, audit=audit)
+        return dict(status='FAILED; SOURCE RETAINED', details=traceback.format_exc(), timings=timings, audit=audit, failure_stage=stage)
     finally:
         audit['verifierProcess']=metrics()
         debug.event('verification_worker_finished',document=str(source),last_stage=stage,timings=timings,audit=audit)
@@ -843,7 +843,7 @@ def _batch(root, archive, timeout=180, preview=False):
                     core.progress(exported=exported,queued=len(pending),maxPendingVerification=max(core.PROGRESS.get('maxPendingVerification',0),len(pending)))
                 except Exception as error:
                     debug.exception(current_stage,error)
-                    record(source,dict(status='FAILED; SOURCE RETAINED',details=traceback.format_exc(),timings=timings,audit=getattr(error,'audit',{})))
+                    record(source,dict(status='FAILED; SOURCE RETAINED',details=traceback.format_exc(),timings=timings,audit=getattr(error,'audit',{}),failure_stage=current_stage))
                     if isinstance(error,QueueFatalError):raise
                     if current_stage=='starting Word session':
                         startup_failures+=1

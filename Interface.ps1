@@ -254,7 +254,7 @@ function New-DetailedReviewDialog {
    <DataGrid.Columns>
     <DataGridTemplateColumn Header="Original document" Width="2.2*"><DataGridTemplateColumn.CellTemplate><DataTemplate><Button Content="{Binding originalLabel}" Tag="{Binding original}" CommandParameter="open" ToolTip="{Binding originalTooltip}" IsEnabled="{Binding originalAvailable}" HorizontalContentAlignment="Left" Background="Transparent" BorderThickness="0" Padding="6"/></DataTemplate></DataGridTemplateColumn.CellTemplate></DataGridTemplateColumn>
     <DataGridTemplateColumn Header="Converted version" Width="2.2*"><DataGridTemplateColumn.CellTemplate><DataTemplate><Button Content="{Binding convertedLabel}" Tag="{Binding pdf}" CommandParameter="open" ToolTip="{Binding convertedTooltip}" IsEnabled="{Binding convertedAvailable}" ToolTipService.ShowOnDisabled="True" HorizontalContentAlignment="Left" Background="Transparent" BorderThickness="0" Padding="6"/></DataTemplate></DataGridTemplateColumn.CellTemplate></DataGridTemplateColumn>
-    <DataGridTemplateColumn Header="Why?" Width="52"><DataGridTemplateColumn.CellTemplate><DataTemplate><TextBlock Text="?" ToolTip="{Binding reason}" FontSize="20" FontWeight="Bold" Foreground="#215AC8" HorizontalAlignment="Center" VerticalAlignment="Center"/></DataTemplate></DataGridTemplateColumn.CellTemplate></DataGridTemplateColumn>
+    <DataGridTemplateColumn Header="Details" Width="104"><DataGridTemplateColumn.CellTemplate><DataTemplate><Button Content="Details / Retry" ToolTip="{Binding reason}" Tag="{Binding id}" CommandParameter="details" Padding="4" Margin="4"/></DataTemplate></DataGridTemplateColumn.CellTemplate></DataGridTemplateColumn>
     <DataGridTextColumn Header="Queue result" Binding="{Binding outcome}" Width="180"/>
     <DataGridTemplateColumn Header="Accept" Width="105"><DataGridTemplateColumn.CellTemplate><DataTemplate><Button Content="✓ Accept" Foreground="#147A35" Tag="{Binding id}" CommandParameter="accept" IsEnabled="{Binding canDecide}" Padding="7,4" Margin="4"/></DataTemplate></DataGridTemplateColumn.CellTemplate></DataGridTemplateColumn>
     <DataGridTemplateColumn Header="Revert" Width="105"><DataGridTemplateColumn.CellTemplate><DataTemplate><Button Content="✕ Revert" Foreground="#B42318" Tag="{Binding id}" CommandParameter="revert" IsEnabled="{Binding canDecide}" Padding="7,4" Margin="4"/></DataTemplate></DataGridTemplateColumn.CellTemplate></DataGridTemplateColumn>
@@ -262,7 +262,7 @@ function New-DetailedReviewDialog {
     <DataGridTextColumn Header="Decision" Binding="{Binding decisionDisplay}" Width="2.4*"/>
    </DataGrid.Columns>
   </DataGrid>
-  <Grid Grid.Row="2" Margin="0,12,0,0"><TextBlock Name="DetailStatus" Text="Choose Accept or Revert for each document. Double-clicking is not required; click a filename to open it." VerticalAlignment="Center" TextWrapping="Wrap" Margin="0,0,110,0"/><Button Name="Close" Content="Close" Width="90" Padding="14,7" HorizontalAlignment="Right" IsDefault="True"/></Grid>
+  <Grid Grid.Row="2" Margin="0,12,0,0"><TextBlock Name="DetailStatus" Text="Open Details / Retry for an error or to try another conversion method." VerticalAlignment="Center" TextWrapping="Wrap" Margin="0,0,110,0"/><Button Name="Close" Content="Close" Width="90" Padding="14,7" HorizontalAlignment="Right" IsDefault="True"/></Grid>
  </Grid>
 </Window>
 '@
@@ -307,6 +307,7 @@ function New-ReviewOpenInfo([string]$path) {
  $info.FileName=$path;$info.UseShellExecute=$true
  return $info
 }
+. (Join-Path $PSScriptRoot 'RecoveryUI.ps1')
 function Show-DetailedReview($reportPath) {
  if($script:running -and !$script:running.HasExited) { [Windows.MessageBox]::Show('Wait for the current conversion or maintenance operation to finish.','Detailed review') | Out-Null;return }
  if(!$reportPath -or !(Test-Path -LiteralPath $reportPath -PathType Leaf)) { [Windows.MessageBox]::Show('Select an available Excel report first.','Detailed review') | Out-Null;return }
@@ -327,6 +328,14 @@ function Show-DetailedReview($reportPath) {
    $action=[string]$button.CommandParameter
    if($action -eq 'open') { try { [void][Diagnostics.Process]::Start((New-ReviewOpenInfo ([string]$button.Tag))) } catch {[Windows.MessageBox]::Show(('Could not open the selected document:'+"`n"+[string]$button.Tag+"`n`n"+$_.Exception.Message),'Open document')|Out-Null};return }
    $row=@($entries|Where-Object {$_.id -eq [string]$button.Tag})[0];if(!$row){return}
+   if($action -eq 'details') {
+    if(Show-ConversionDetails $detail $row) {
+     $entries=@(ConvertFrom-ReviewRows (Invoke-ReviewManager @('list','--report',$snapshot,'--identity-report',$reportPath)))
+     $grid.ItemsSource=$entries
+     $status.Text='Retry succeeded. The queue result column records the original run.'
+    }
+    return
+   }
    if($action -eq 'undo' -and $row.decision -eq 'Reverted' -and !(Confirm-ExistingWord $detail)){return}
    try {
     $detail.Cursor=[Windows.Input.Cursors]::Wait;$status.Text= if($action -eq 'undo' -and $row.decision -eq 'Reverted'){'Converting this document again and verifying it...'}else{'Applying '+$action+'...'}
@@ -595,6 +604,11 @@ if ($Check) {
  if(!(Confirm-ExistingWord)){throw 'Disabled warning must permit continuation without a popup.'}
  $controls.WarnExistingWord.IsChecked=$previousWarning
  [void](New-DetailedReviewDialog)
+ $recoveryCheck=New-ConversionDetails
+ if($recoveryCheck.FindName('Dpi').SelectedItem.Content -ne '300' -or
+    !$recoveryCheck.FindName('Force') -or !$recoveryCheck.FindName('CheckCandidate') -or !$recoveryCheck.FindName('Raster')) {
+  throw 'Conversion recovery controls or the 300 DPI default are missing.'
+ }
  if(!(Test-Path -LiteralPath (Join-Path $PSScriptRoot 'review_manager.py'))) { throw 'Detailed review manager is missing.' }
  $controls.Root.Text='"C:\Example Folder"'
  if($controls.Root.Text -ne 'C:\Example Folder') { throw 'Quoted path normalization failed.' }

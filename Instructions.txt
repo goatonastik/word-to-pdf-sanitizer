@@ -1,4 +1,20 @@
-WORD TO PDF SANITIZER - VERSION 1.13.1
+WORD TO PDF SANITIZER - VERSION 1.14.0
+
+VERSION 1.14.0 CONVERSION RECOVERY
+In Detailed Review, open Details / Retry to see the failure stage, Word error
+code when available, and the original diagnostic details. Retry normal conversion
+uses the selected Starting and Originals folders and the regular archive checks.
+Force Convert cleans up Word's appearance reference. Rasterize renders that
+reference into lossless page images with no selectable text. Both require Word
+to open the source and produce an unrestricted reference under the selected
+comment and revision rules. They always remove PDF metadata and links.
+Open the temporary candidate, then choose Check Forced Convert. Recovery compares
+every page pixel for pixel at your chosen resolution (300 DPI by default, with
+144 and 600 DPI options). Searchable candidates must also preserve page text.
+Save verified PDF runs the check again and saves a separate copy without
+overwriting a PDF or moving the Word original. A failed check blocks saving.
+The recovery resolution applies to candidates only. The regular batch checker
+retains its existing resolution.
 
 VERSION 1.13.1 ONE-CLICK UPDATE
 Click Update when the app is idle. It checks GitHub first, then the synced

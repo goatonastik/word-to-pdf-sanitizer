@@ -26,7 +26,7 @@ CompiledHelpers.ps1 convert.py debugtrace.py
 Export-Session.ps1 fieldcache.py fileops.py Instructions.txt Interface.ps1
 legacyfields.py LogTail.ps1 maintenance.py pipeline.py
 process_metrics.py ProcessLauncher.ps1 PropertyInventory.ps1 reports.py fetch_release.ps1
-review_manager.py runlogs.py updater.py UpdateUI.ps1 VERSION.txt WordExportGuards.ps1
+review_manager.py recovery.py RecoveryUI.ps1 runlogs.py updater.py UpdateUI.ps1 VERSION.txt WordExportGuards.ps1
 WordSessionSupport.ps1 WordStartup.ps1
 '''.split()) | {'Convert Word to PDF.cmd', 'Open Word to PDF.cmd'}
 PACKAGE = re.compile(r'Word-to-PDF-Sanitizer-v(\d{1,5}\.\d{1,5}\.\d{1,5})\.zip\Z')
